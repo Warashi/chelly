@@ -1,0 +1,108 @@
+/*
+Copyright © 2026 Shinnosuke Sawada-Dazai <3600530+Warashi@users.noreply.github.com>
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package cmd
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+
+	"github.com/Warashi/chelly/internal/config"
+	"github.com/Warashi/chelly/internal/container"
+	"github.com/Warashi/chelly/internal/session"
+	"github.com/spf13/cobra"
+)
+
+// handoffSession returns the mounts of the handoff name and waits until no
+// other container uses a clone this run writes to: the collected clones and
+// the clone around the working directory.
+func handoffSession(
+	ctx context.Context, cfg config.Config, name, currentDir string, stderr io.Writer,
+) ([]string, error) {
+	workspace := session.New(cfg.HandoffRoot, cfg.HandoffGhqRoot, cfg.AdditionalMounts)
+
+	if session.IsDefaultBranch(name) {
+		_, _ = fmt.Fprintf(stderr, "chelly: '%s' is a default branch name; starting a single session\n", name)
+
+		name = ""
+	}
+
+	var plan session.Plan
+
+	if name != "" {
+		var err error
+		if plan, err = workspace.Collect(name); err != nil {
+			return nil, fmt.Errorf("collecting handoff clones: %w", err)
+		}
+
+		for _, clone := range plan.Skipped {
+			_, _ = fmt.Fprintf(stderr, "chelly: %s is not mounted; its project is always mounted from its own clone\n", clone)
+		}
+	}
+
+	targets := plan.Targets
+	if clone, ok := workspace.Target(currentDir); ok && !slices.Contains(targets, clone) {
+		targets = append(targets, clone)
+	}
+
+	sources := func(ctx context.Context) ([]string, error) {
+		return container.MountSources(ctx, cfg.ContainerCmd)
+	}
+
+	if err := session.WaitUntilFree(ctx, sources, targets, busyWait, busyInterval); err != nil {
+		return nil, fmt.Errorf("starting the session: %w", err)
+	}
+
+	return plan.Mounts, nil
+}
+
+func completeHandoff(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+
+	workspace := session.New(cfg.HandoffRoot, cfg.HandoffGhqRoot, cfg.AdditionalMounts)
+
+	var names []string
+	for _, candidate := range workspace.Candidates(toComplete) {
+		names = append(names, candidate.Name+"\t"+strings.Join(candidate.Projects, ", "))
+	}
+
+	return names, cobra.ShellCompDirectiveNoFileComp
+}
+
+func completeProfile(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+
+	var names []string
+
+	for name := range cfg.Profiles {
+		if strings.HasPrefix(name, toComplete) {
+			names = append(names, name)
+		}
+	}
+
+	slices.Sort(names)
+
+	return names, cobra.ShellCompDirectiveNoFileComp
+}

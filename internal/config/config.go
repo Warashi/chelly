@@ -41,6 +41,9 @@ const (
 	keyInit             = "init"
 	keyRuntimeOptions   = "runtime_options"
 	keyHandoffRoot      = "handoff_workspaces"
+	keyHandoffGhqRoot   = "handoff_ghq_root"
+	keyHandoffSession   = "handoff_session_directory"
+	keyProfiles         = "profiles"
 )
 
 const (
@@ -88,15 +91,23 @@ type RuntimeOption struct {
 
 // Config holds the chelly configuration.
 type Config struct {
-	ContainerCmd     string          `toml:"container_cmd"`
-	ConfigHome       string          `toml:"config_home"`
-	Workdir          string          `toml:"workdir"`
-	Init             bool            `toml:"init"`
-	AdditionalMounts []string        `toml:"additional_mounts"`
-	InheritEnv       []string        `toml:"inherit_env"`
-	EnvFiles         []string        `toml:"env_files"`
-	RuntimeOptions   []RuntimeOption `toml:"runtime_options"`
-	HandoffRoot      string          `toml:"handoff_workspaces"`
+	ContainerCmd     string             `toml:"container_cmd"`
+	ConfigHome       string             `toml:"config_home"`
+	Workdir          string             `toml:"workdir"`
+	Init             bool               `toml:"init"`
+	AdditionalMounts []string           `toml:"additional_mounts"`
+	InheritEnv       []string           `toml:"inherit_env"`
+	EnvFiles         []string           `toml:"env_files"`
+	RuntimeOptions   []RuntimeOption    `toml:"runtime_options"`
+	HandoffRoot      string             `toml:"handoff_workspaces"`
+	HandoffGhqRoot   string             `toml:"handoff_ghq_root"`
+	HandoffSession   string             `toml:"handoff_session_directory"`
+	Profiles         map[string]Profile `toml:"profiles"`
+}
+
+// Profile holds the settings `run --profile` adds to a run.
+type Profile struct {
+	AdditionalMounts []string `mapstructure:"additional_mounts" toml:"additional_mounts"`
 }
 
 // validConfigKeys is the list of all valid static configuration key names.
@@ -110,6 +121,8 @@ var validConfigKeys = []string{
 	keyInheritEnv,
 	keyEnvFiles,
 	keyHandoffRoot,
+	keyHandoffGhqRoot,
+	keyHandoffSession,
 }
 
 // FormatConfig serializes cfg to a TOML string representing the effective configuration.
@@ -138,6 +151,8 @@ func GetConfigValue(cfg Config, key string) (string, error) {
 		keyInheritEnv:       strings.Join(cfg.InheritEnv, ","),
 		keyEnvFiles:         strings.Join(cfg.EnvFiles, ","),
 		keyHandoffRoot:      cfg.HandoffRoot,
+		keyHandoffGhqRoot:   cfg.HandoffGhqRoot,
+		keyHandoffSession:   cfg.HandoffSession,
 	}
 
 	if value, ok := values[key]; ok {
@@ -485,15 +500,7 @@ func LoadConfig() (Config, error) {
 
 // LoadConfigFrom loads configuration from the given configDir and environment variables.
 func LoadConfigFrom(configDir string) (Config, error) {
-	viperInst := viper.New()
-
-	viperInst.SetConfigName("config")
-	viperInst.SetConfigType("toml")
-	viperInst.AddConfigPath(configDir)
-
-	viperInst.SetEnvPrefix("CHELLY")
-	viperInst.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
-	viperInst.AutomaticEnv()
+	viperInst := newViper(configDir)
 
 	viperInst.SetDefault("container_cmd", DetectContainerCmd())
 	viperInst.SetDefault("config_home", configDir)
@@ -502,12 +509,9 @@ func LoadConfigFrom(configDir string) (Config, error) {
 	viperInst.SetDefault("inherit_env", []string{})
 	viperInst.SetDefault("env_files", []string{})
 
-	handoffRoot, err := defaultHandoffRoot()
-	if err != nil {
+	if err := setHandoffDefaults(viperInst); err != nil {
 		return Config{}, err
 	}
-
-	viperInst.SetDefault(keyHandoffRoot, handoffRoot)
 
 	if err := viperInst.ReadInConfig(); err != nil {
 		var notFound viper.ConfigFileNotFoundError
@@ -519,6 +523,11 @@ func LoadConfigFrom(configDir string) (Config, error) {
 	var runtimeOptions []RuntimeOption
 	if err := viperInst.UnmarshalKey(keyRuntimeOptions, &runtimeOptions); err != nil {
 		return Config{}, fmt.Errorf("parsing runtime_options: %w", err)
+	}
+
+	var profiles map[string]Profile
+	if err := viperInst.UnmarshalKey(keyProfiles, &profiles); err != nil {
+		return Config{}, fmt.Errorf("parsing profiles: %w", err)
 	}
 
 	workdir := viperInst.GetString("workdir")
@@ -541,7 +550,42 @@ func LoadConfigFrom(configDir string) (Config, error) {
 		EnvFiles:         configListValueFrom(viperInst, keyEnvFiles),
 		RuntimeOptions:   runtimeOptions,
 		HandoffRoot:      viperInst.GetString(keyHandoffRoot),
+		HandoffGhqRoot:   viperInst.GetString(keyHandoffGhqRoot),
+		HandoffSession:   viperInst.GetString(keyHandoffSession),
+		Profiles:         profiles,
 	}, nil
+}
+
+// newViper reads config.toml in configDir, overridden by CHELLY_* variables.
+func newViper(configDir string) *viper.Viper {
+	viperInst := viper.New()
+
+	viperInst.SetConfigName("config")
+	viperInst.SetConfigType("toml")
+	viperInst.AddConfigPath(configDir)
+
+	viperInst.SetEnvPrefix("CHELLY")
+	viperInst.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	viperInst.AutomaticEnv()
+
+	return viperInst
+}
+
+func setHandoffDefaults(viperInst *viper.Viper) error {
+	handoffRoot, err := defaultHandoffRoot()
+	if err != nil {
+		return err
+	}
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("getting home dir: %w", err)
+	}
+
+	viperInst.SetDefault(keyHandoffRoot, handoffRoot)
+	viperInst.SetDefault(keyHandoffGhqRoot, filepath.Join(home, "ghq"))
+
+	return nil
 }
 
 // defaultHandoffRoot is $XDG_DATA_HOME/chelly/workspaces, falling back to

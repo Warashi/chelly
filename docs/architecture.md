@@ -17,6 +17,7 @@ The implementation is split by feature under `internal`:
 | `internal/git`       | Git metadata resolution for linked worktree-aware runtime mounts   |
 | `internal/handoff`   | Handoff names and IDs, and moving history to and from agent clones |
 | `internal/ignorecheck` | Rejecting commits that start tracking paths the owner's trusted ignore rules exclude |
+| `internal/session`   | Clones `run --handoff` mounts, and waiting until no other container uses them |
 
 ## Config loading
 
@@ -39,7 +40,7 @@ Arg-building logic is separated from execution:
 - `container.RunConfig`/`BuildConfig.ExtraArgs` are inserted unconditionally by the `container` package; resolving *which* arguments apply for the current runtime and subcommand is the caller's responsibility (see `config.ResolveRuntimeArgs` below). The only runtime-specific knowledge inside `internal/container` is the local-image policy table described below
 - `RunArgs` adds `--init` when `RunConfig.Init` is set, as part of the fixed `run --rm --interactive [--tty] [--init]` prefix; `run` sets it from the `init` config key. The image entrypoint exec-chains into the user command, which then becomes PID 1 and only waits for its own children, so without an init the orphans of a long session accumulate as zombies. Podman, Docker, and Apple container (verified against 1.4.1, which wraps the process in `vminitd`) all spell the flag `--init`, so no runtime table is involved and the line can be removed on its own
 - `RunArgs` inserts the runtime's pull-forbidding option (`--pull=never` on podman/docker) right after that fixed prefix, before `ExtraArgs`
-- Mounts are emitted in current directory, auto-mount, then `additional_mounts` order, with duplicate mount specs removed
+- Mounts are emitted in current directory, auto-mount, then `additional_mounts` order, with duplicate mount specs removed; `run` appends the `--profile` mounts and then the `--handoff` mounts to `additional_mounts`
 - `inherit_env` is inserted as common `--env NAME` run options before the image name
 - `env_files` entries are resolved by `config.ResolveEnvFiles` in `run` (tilde expansion, absolute paths must exist, missing relative paths are skipped with a warning) and inserted as `--env-file PATH` run options before the `inherit_env` flags; duplicate-variable merging is delegated to the runtime
 

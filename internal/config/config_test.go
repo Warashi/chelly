@@ -72,7 +72,10 @@ func TestFormatConfig_RoundTrip(t *testing.T) {
 		RuntimeOptions: []config.RuntimeOption{
 			{Runtime: testRuntimePodman, Subcommand: config.SubcommandRun, Args: []string{testExtraArg}},
 		},
-		HandoffRoot: testHandoffRoot,
+		HandoffRoot:    testHandoffRoot,
+		HandoffGhqRoot: "",
+		HandoffSession: "",
+		Profiles:       nil,
 	}
 
 	out, err := config.FormatConfig(original)
@@ -124,7 +127,10 @@ func TestGetConfigValue(t *testing.T) {
 		RuntimeOptions: []config.RuntimeOption{
 			{Runtime: testRuntimePodman, Subcommand: config.SubcommandRun, Args: []string{testExtraArg, testExtraArg2}},
 		},
-		HandoffRoot: testHandoffRoot,
+		HandoffRoot:    testHandoffRoot,
+		HandoffGhqRoot: "",
+		HandoffSession: "",
+		Profiles:       nil,
 	}
 
 	cases := []struct {
@@ -140,6 +146,8 @@ func TestGetConfigValue(t *testing.T) {
 		{"env_files", testEnvFile + "," + testEnvFile2},
 		{keyRuntimeOptionsRun, testExtraArg + "," + testExtraArg2},
 		{"handoff_workspaces", testHandoffRoot},
+		{"handoff_ghq_root", ""},
+		{"handoff_session_directory", ""},
 	}
 
 	for _, testCase := range cases {
@@ -171,6 +179,9 @@ func TestGetConfigValue_RuntimeOptionsUnsetReturnsEmpty(t *testing.T) {
 		EnvFiles:         nil,
 		RuntimeOptions:   nil,
 		HandoffRoot:      "",
+		HandoffGhqRoot:   "",
+		HandoffSession:   "",
+		Profiles:         nil,
 	}, keyRuntimeOptionsBuild)
 	if err != nil {
 		t.Fatalf("GetConfigValue: %v", err)
@@ -194,6 +205,9 @@ func TestGetConfigValue_RuntimeOptionsInvalidSubcommand(t *testing.T) {
 		EnvFiles:         nil,
 		RuntimeOptions:   nil,
 		HandoffRoot:      "",
+		HandoffGhqRoot:   "",
+		HandoffSession:   "",
+		Profiles:         nil,
 	}, "runtime_options.podman.exec")
 	if err == nil {
 		t.Fatal("expected error for invalid subcommand, got nil")
@@ -221,6 +235,9 @@ func TestGetConfigValue_UnknownKey(t *testing.T) {
 				EnvFiles:         nil,
 				RuntimeOptions:   nil,
 				HandoffRoot:      "",
+				HandoffGhqRoot:   "",
+				HandoffSession:   "",
+				Profiles:         nil,
 			}, key)
 			if err == nil {
 				t.Fatal("expected error for unknown key, got nil")
@@ -699,6 +716,55 @@ func TestLoadConfigFrom_HandoffRootDefaultsToXDGDataHome(t *testing.T) {
 	}
 }
 
+func TestLoadConfigFrom_HandoffSessionSettings(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	cfg, err := config.LoadConfigFrom(t.TempDir())
+	if err != nil {
+		t.Fatalf("LoadConfigFrom: %v", err)
+	}
+
+	if want := filepath.Join(home, "ghq"); cfg.HandoffGhqRoot != want || cfg.HandoffSession != "" {
+		t.Errorf("defaults: got %q, %q, want %q and no session directory", cfg.HandoffGhqRoot, cfg.HandoffSession, want)
+	}
+
+	t.Setenv("CHELLY_HANDOFF_GHQ_ROOT", "/home/user/ghq")
+	t.Setenv("CHELLY_HANDOFF_SESSION_DIRECTORY", testHandoffRoot+"/notes")
+
+	cfg, err = config.LoadConfigFrom(t.TempDir())
+	if err != nil {
+		t.Fatalf("LoadConfigFrom: %v", err)
+	}
+
+	if cfg.HandoffGhqRoot != "/home/user/ghq" || cfg.HandoffSession != testHandoffRoot+"/notes" {
+		t.Errorf("from env: got %q, %q", cfg.HandoffGhqRoot, cfg.HandoffSession)
+	}
+}
+
+func TestLoadConfigFrom_Profiles(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeConfigFile(t, dir, `
+[profiles.web]
+additional_mounts = ["/web.json:/etc/managed.json:ro"]
+
+[profiles.quiet]
+`)
+
+	cfg, err := config.LoadConfigFrom(dir)
+	if err != nil {
+		t.Fatalf("LoadConfigFrom: %v", err)
+	}
+
+	assertStringSlice(t, "web", cfg.Profiles["web"].AdditionalMounts, []string{"/web.json:/etc/managed.json:ro"})
+
+	if quiet, ok := cfg.Profiles["quiet"]; !ok || len(quiet.AdditionalMounts) != 0 {
+		t.Errorf("quiet: got %+v, %v, want an empty profile", quiet, ok)
+	}
+}
+
 func TestValidateInheritEnv(t *testing.T) {
 	t.Parallel()
 
@@ -793,7 +859,10 @@ func TestResolveRuntimeArgs(t *testing.T) {
 		RuntimeOptions: []config.RuntimeOption{
 			{Runtime: testRuntimePodman, Subcommand: config.SubcommandRun, Args: []string{testExtraArg}},
 		},
-		HandoffRoot: "",
+		HandoffRoot:    "",
+		HandoffGhqRoot: "",
+		HandoffSession: "",
+		Profiles:       nil,
 	}
 
 	assertStringSlice(t, "run", config.ResolveRuntimeArgs(cfg, config.SubcommandRun), []string{testExtraArg})
@@ -814,7 +883,10 @@ func TestResolveRuntimeArgs_UsesContainerCmdBasename(t *testing.T) {
 		RuntimeOptions: []config.RuntimeOption{
 			{Runtime: testRuntimePodman, Subcommand: config.SubcommandRun, Args: []string{testExtraArg}},
 		},
-		HandoffRoot: "",
+		HandoffRoot:    "",
+		HandoffGhqRoot: "",
+		HandoffSession: "",
+		Profiles:       nil,
 	}
 
 	assertStringSlice(t, "run", config.ResolveRuntimeArgs(cfg, config.SubcommandRun), []string{testExtraArg})
@@ -834,7 +906,10 @@ func TestResolveRuntimeArgs_IgnoresOtherRuntime(t *testing.T) {
 		RuntimeOptions: []config.RuntimeOption{
 			{Runtime: testRuntimePodman, Subcommand: config.SubcommandRun, Args: []string{testExtraArg}},
 		},
-		HandoffRoot: "",
+		HandoffRoot:    "",
+		HandoffGhqRoot: "",
+		HandoffSession: "",
+		Profiles:       nil,
 	}
 
 	assertStringSlice(t, "run", config.ResolveRuntimeArgs(cfg, config.SubcommandRun), nil)
@@ -852,7 +927,10 @@ func TestResolveRuntimeArgs_EnvVarOverridesConfig(t *testing.T) {
 		RuntimeOptions: []config.RuntimeOption{
 			{Runtime: testRuntimePodman, Subcommand: config.SubcommandRun, Args: []string{testExtraArg}},
 		},
-		HandoffRoot: "",
+		HandoffRoot:    "",
+		HandoffGhqRoot: "",
+		HandoffSession: "",
+		Profiles:       nil,
 	}
 
 	t.Setenv("CHELLY_RUNTIME_OPTIONS_PODMAN_RUN", testExtraArg2)

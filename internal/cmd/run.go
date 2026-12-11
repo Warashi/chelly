@@ -17,8 +17,13 @@ limitations under the License.
 package cmd
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"slices"
+	"time"
 
 	"github.com/Warashi/chelly/internal/config"
 	"github.com/Warashi/chelly/internal/container"
@@ -26,62 +31,152 @@ import (
 	"github.com/spf13/cobra"
 )
 
+const (
+	flagHandoff = "handoff"
+	flagProfile = "profile"
+
+	// agentProfileEnv names the selected profile for the container runtime, so a
+	// runtime wrapper can pick, e.g., the network of the profile.
+	agentProfileEnv = "CHELLY_AGENT_PROFILE"
+
+	busyWait     = 10 * time.Second
+	busyInterval = 500 * time.Millisecond
+)
+
+// ErrUnknownProfile is returned when --profile names a profile the configuration lacks.
+var ErrUnknownProfile = errors.New("unknown profile")
+
+// execContainer replaces the process with the container runtime; tests swap it.
+var execContainer = container.Exec
+
+type runOptions struct {
+	handoff string
+	profile string
+}
+
 func newRunCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:                "run [-- command [args...]]",
-		Short:              "Run a command in the chelly container",
-		Long:               `Run a command inside the chelly container, mounting the current directory.`,
-		DisableFlagParsing: true,
-		SilenceUsage:       true,
+	opts := runOptions{handoff: "", profile: ""}
+
+	runCmd := &cobra.Command{
+		Use:   "run [--handoff NAME] [--profile NAME] [--] [command [args...]]",
+		Short: "Run a command in the chelly container",
+		Long: `Run a command inside the chelly container, mounting the current directory.
+
+--handoff NAME also mounts every agent clone of the handoff NAME at its ghq path.
+--profile NAME adds the mounts of the configured profile NAME.`,
+		SilenceUsage: true,
 		RunE: func(cobraCmd *cobra.Command, args []string) error {
-			cfg, err := config.LoadConfig()
-			if err != nil {
-				return fmt.Errorf("loading config: %w", err)
-			}
-
-			extraArgs, err := validateRunConfig(cfg)
-			if err != nil {
-				return err
-			}
-
-			if err := container.CheckImage(cobraCmd.Context(), cfg.ContainerCmd); err != nil {
-				return fmt.Errorf("checking image: %w", err)
-			}
-
-			currentDir, err := os.Getwd()
-			if err != nil {
-				return fmt.Errorf("getting working directory: %w", err)
-			}
-
-			envFiles, skipped, err := config.ResolveEnvFiles(cfg.EnvFiles, currentDir)
-			if err != nil {
-				return fmt.Errorf("resolving env_files: %w", err)
-			}
-
-			for _, entry := range skipped {
-				fmt.Fprintf(os.Stderr, "chelly: warning: env file %q not found, skipping\n", entry)
-			}
-
-			autoMounts := []string{}
-			if commonParent, ok := git.LinkedWorktreeCommonParent(currentDir); ok {
-				autoMounts = append(autoMounts, commonParent)
-			}
-
-			tty := container.IsTTY(os.Stdin) && container.IsTTY(os.Stdout)
-			userArgs := container.StripDashDash(args)
-			containerArgs := container.RunArgs(container.RunConfig{
-				ContainerCmd:     cfg.ContainerCmd,
-				Workdir:          cfg.Workdir,
-				Init:             cfg.Init,
-				AdditionalMounts: cfg.AdditionalMounts,
-				InheritEnv:       cfg.InheritEnv,
-				EnvFiles:         envFiles,
-				ExtraArgs:        extraArgs,
-			}, currentDir, tty, userArgs, autoMounts...)
-
-			return container.Exec(cfg.ContainerCmd, containerArgs)
+			return run(cobraCmd.Context(), opts, args, cobraCmd.ErrOrStderr())
 		},
 	}
+
+	// Flags end at the first argument, so the container command keeps its own flags.
+	runCmd.Flags().SetInterspersed(false)
+	runCmd.Flags().StringVar(&opts.handoff, flagHandoff, "", "mount every agent clone of the handoff `NAME`")
+	runCmd.Flags().StringVar(&opts.profile, flagProfile, "", "add the mounts of the profile `NAME`")
+
+	_ = runCmd.RegisterFlagCompletionFunc(flagHandoff, completeHandoff)
+	_ = runCmd.RegisterFlagCompletionFunc(flagProfile, completeProfile)
+
+	return runCmd
+}
+
+func run(ctx context.Context, opts runOptions, args []string, stderr io.Writer) error {
+	cfg, err := loadRunConfig(opts)
+	if err != nil {
+		return err
+	}
+
+	extraArgs, err := validateRunConfig(cfg)
+	if err != nil {
+		return err
+	}
+
+	if err := container.CheckImage(ctx, cfg.ContainerCmd); err != nil {
+		return fmt.Errorf("checking image: %w", err)
+	}
+
+	currentDir, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("getting working directory: %w", err)
+	}
+
+	sessionMounts, err := handoffSession(ctx, cfg, opts.handoff, currentDir, stderr)
+	if err != nil {
+		return err
+	}
+
+	envFiles, skipped, err := config.ResolveEnvFiles(cfg.EnvFiles, currentDir)
+	if err != nil {
+		return fmt.Errorf("resolving env_files: %w", err)
+	}
+
+	for _, entry := range skipped {
+		_, _ = fmt.Fprintf(stderr, "chelly: warning: env file %q not found, skipping\n", entry)
+	}
+
+	autoMounts := []string{}
+	if commonParent, ok := git.LinkedWorktreeCommonParent(currentDir); ok {
+		autoMounts = append(autoMounts, commonParent)
+	}
+
+	tty := container.IsTTY(os.Stdin) && container.IsTTY(os.Stdout)
+	containerArgs := container.RunArgs(container.RunConfig{
+		ContainerCmd:     cfg.ContainerCmd,
+		Workdir:          cfg.Workdir,
+		Init:             cfg.Init,
+		AdditionalMounts: append(cfg.AdditionalMounts, sessionMounts...),
+		InheritEnv:       cfg.InheritEnv,
+		EnvFiles:         envFiles,
+		ExtraArgs:        extraArgs,
+	}, currentDir, tty, args, autoMounts...)
+
+	return execContainer(cfg.ContainerCmd, containerArgs)
+}
+
+// loadRunConfig loads the configuration a run sees: --handoff starts in the
+// session directory, and --profile adds its mounts after the configured ones.
+func loadRunConfig(opts runOptions) (config.Config, error) {
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		return cfg, fmt.Errorf("loading config: %w", err)
+	}
+
+	if opts.handoff != "" && cfg.HandoffSession != "" {
+		if err := os.Chdir(cfg.HandoffSession); err != nil {
+			return cfg, fmt.Errorf("entering the handoff session directory: %w", err)
+		}
+
+		// The working directory decides the default workdir, so load again.
+		if cfg, err = config.LoadConfig(); err != nil {
+			return cfg, fmt.Errorf("loading config: %w", err)
+		}
+	}
+
+	if opts.profile == "" {
+		return cfg, unsetenv(agentProfileEnv)
+	}
+
+	profile, ok := cfg.Profiles[opts.profile]
+	if !ok {
+		return cfg, fmt.Errorf("%w '%s'", ErrUnknownProfile, opts.profile)
+	}
+
+	cfg.AdditionalMounts = append(slices.Clone(cfg.AdditionalMounts), profile.AdditionalMounts...)
+
+	if err := os.Setenv(agentProfileEnv, opts.profile); err != nil {
+		return cfg, fmt.Errorf("setting %s: %w", agentProfileEnv, err)
+	}
+
+	return cfg, nil
+}
+
+func unsetenv(name string) error {
+	if err := os.Unsetenv(name); err != nil {
+		return fmt.Errorf("unsetting %s: %w", name, err)
+	}
+
+	return nil
 }
 
 // validateRunConfig checks the run-related configuration and returns the extra
