@@ -34,6 +34,7 @@ const (
 	profileEnv     = "CHELLY_AGENT_PROFILE"
 	profileWeb     = "web"
 	nixMount       = "/nix:/nix:ro"
+	argHandoff     = "--handoff"
 	podmanIdleBody = `case "$1" in image) echo abc123;; ps) ;; *) exit 1;; esac`
 )
 
@@ -42,6 +43,7 @@ var errExecCaptured = errors.New("exec captured")
 type launch struct {
 	args    []string
 	profile string
+	session string
 	called  bool
 }
 
@@ -94,11 +96,12 @@ func makeClone(t *testing.T, root, path string) string {
 func captureExec(t *testing.T) *launch {
 	t.Helper()
 
-	got := &launch{args: nil, profile: "", called: false}
+	got := &launch{args: nil, profile: "", session: "", called: false}
 
 	cmd.SetExecContainer(t, func(_ string, args []string) error {
 		got.args = args
 		got.profile = os.Getenv(profileEnv)
+		got.session = os.Getenv("CHELLY_SESSION_NAME")
 		got.called = true
 
 		return errExecCaptured
@@ -125,7 +128,7 @@ func TestRunHandoff_MountsTheClonesAfterTheConfigAndWorkspaceMounts(t *testing.T
 	lib := makeClone(t, root, "github.com/acme/lib/fix")
 	got := captureExec(t)
 
-	err := runChelly(t, "--handoff", "fix", "--profile", "daily", "--workspace", profileWeb, "--", "claude", "--resume")
+	err := runChelly(t, argHandoff, "fix", "--profile", "daily", "--workspace", profileWeb, "--", "claude", "--resume")
 	if !errors.Is(err, errExecCaptured) {
 		t.Fatalf("run = %v, want the captured exec", err)
 	}
@@ -155,11 +158,11 @@ func TestRun_PassesFlagsAfterTheCommandToIt(t *testing.T) {
 	t.Setenv(profileEnv, profileWeb)
 	got := captureExec(t)
 
-	if err := runChelly(t, "claude", "--handoff", "x"); !errors.Is(err, errExecCaptured) {
+	if err := runChelly(t, "claude", argHandoff, "x"); !errors.Is(err, errExecCaptured) {
 		t.Fatalf("run = %v, want the captured exec", err)
 	}
 
-	if tail := got.args[len(got.args)-3:]; !slices.Equal(tail, []string{"claude", "--handoff", "x"}) {
+	if tail := got.args[len(got.args)-3:]; !slices.Equal(tail, []string{"claude", argHandoff, "x"}) {
 		t.Errorf("command = %v, want claude --handoff x", tail)
 	}
 
@@ -218,7 +221,7 @@ func TestRun_RefusesUnknownProfilesAndHandoffs(t *testing.T) {
 	}
 
 	for _, name := range []string{"nothing", "a\tb", ""} {
-		if err := runChelly(t, "--handoff", name); err == nil {
+		if err := runChelly(t, argHandoff, name); err == nil {
 			t.Errorf("run --handoff %q succeeded", name)
 		}
 	}
@@ -234,7 +237,7 @@ func TestRunHandoff_DefaultBranchNamesStartASingleSession(t *testing.T) {
 	makeClone(t, root, "github.com/acme/lib/main")
 	got := captureExec(t)
 
-	if err := runChelly(t, "--handoff", "main"); !errors.Is(err, errExecCaptured) {
+	if err := runChelly(t, argHandoff, "main"); !errors.Is(err, errExecCaptured) {
 		t.Fatalf("run = %v, want the captured exec", err)
 	}
 
@@ -271,7 +274,7 @@ esac`)
 	t.Setenv("BUSY_CLONE", app+"/sub")
 	cmd.SetBusyWait(t, 0)
 
-	err := runChelly(t, "--handoff", "fix")
+	err := runChelly(t, argHandoff, "fix")
 	if !errors.Is(err, session.ErrBusy) || got.called {
 		t.Fatalf("run = %v, started = %v, want %v", err, got.called, session.ErrBusy)
 	}
@@ -279,6 +282,38 @@ esac`)
 	message := err.Error()
 	if !strings.HasSuffix(message, ": "+app) || strings.Contains(message, lib) || strings.Contains(message, notes) {
 		t.Errorf("error = %q, want only %s", err, app)
+	}
+}
+
+func TestRun_NamesTheSession(t *testing.T) { //nolint:paralleltest // sets env and cwd
+	root, _ := sessionFixture(t, podmanIdleBody)
+	lib := makeClone(t, root, "github.com/acme/lib/main")
+	makeClone(t, root, "github.com/acme/lib/fix")
+	got := captureExec(t)
+
+	for _, run := range []struct {
+		dir  string
+		args []string
+		want string
+	}{
+		{dir: lib, args: []string{argHandoff, "fix"}, want: "fix"},
+		{dir: lib, args: []string{argHandoff, "main"}, want: "notes / notes"},
+		{dir: lib, args: nil, want: "lib / main"},
+		{dir: lib, args: []string{"--session-name", "review"}, want: "review"},
+	} {
+		t.Chdir(run.dir)
+
+		if err := runChelly(t, run.args...); !errors.Is(err, errExecCaptured) {
+			t.Fatalf("run %v = %v, want the captured exec", run.args, err)
+		}
+
+		if got.session != run.want || !strings.Contains(strings.Join(got.args, " "), "--env CHELLY_SESSION_NAME ") {
+			t.Errorf("run %v: session = %q, args = %v, want %q passed on", run.args, got.session, got.args, run.want)
+		}
+	}
+
+	if err := runChelly(t, "--session-name", ""); !errors.Is(err, cmd.ErrEmptySessionName) {
+		t.Errorf("run --session-name '' = %v, want %v", err, cmd.ErrEmptySessionName)
 	}
 }
 
@@ -305,7 +340,7 @@ func TestRun_CompletesHandoffProfileAndWorkspaceNames(t *testing.T) {
 	makeClone(t, root, "github.com/example/app/fix")
 
 	want := []string{"fix\tgithub.com/acme/lib, github.com/example/app", ":4"}
-	if got := complete(t, "--handoff", "f"); !slices.Equal(got, want) {
+	if got := complete(t, argHandoff, "f"); !slices.Equal(got, want) {
 		t.Errorf("handoff completion = %q, want %q", got, want)
 	}
 

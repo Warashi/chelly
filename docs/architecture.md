@@ -17,7 +17,7 @@ The implementation is split by feature under `internal`:
 | `internal/git`       | Git metadata resolution for linked worktree-aware runtime mounts   |
 | `internal/handoff`   | Handoff names and IDs, and moving history to and from agent clones |
 | `internal/ignorecheck` | Rejecting commits that start tracking paths the owner's trusted ignore rules exclude |
-| `internal/session`   | Clones `run --handoff` mounts, and waiting until no other container uses them |
+| `internal/session`   | Clones `run --handoff` mounts, session names, and waiting until no other container uses the clones |
 
 ## Config loading
 

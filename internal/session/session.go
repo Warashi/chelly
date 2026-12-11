@@ -130,21 +130,9 @@ func (w Root) Collect(name string) (Plan, error) {
 // Target returns the clone that contains dir unless the configuration always
 // mounts it.
 func (w Root) Target(dir string) (string, bool) {
-	dir = resolve(dir)
-	if w.root == "" || !w.inside(dir) {
-		return "", false
-	}
+	clone := w.cloneOf(resolve(dir))
 
-	path := w.root
-
-	for component := range strings.SplitSeq(strings.TrimPrefix(dir, w.root+"/"), "/") {
-		path = filepath.Join(path, component)
-		if exists(filepath.Join(path, ".git")) {
-			return path, !slices.Contains(w.fixed, path)
-		}
-	}
-
-	return "", false
+	return clone, clone != "" && !slices.Contains(w.fixed, clone)
 }
 
 // Candidates returns the handoff names starting with prefix that Collect would
@@ -223,6 +211,25 @@ func (w Root) isFixedProject(project string) bool {
 	prefix := filepath.Join(w.root, project) + "/"
 
 	return slices.ContainsFunc(w.fixed, func(path string) bool { return strings.HasPrefix(path, prefix) })
+}
+
+// cloneOf returns the first directory with a .git from the root down to the
+// physical path dir, or "" outside the root.
+func (w Root) cloneOf(dir string) string {
+	if !w.inside(dir) {
+		return ""
+	}
+
+	path := w.root
+
+	for component := range strings.SplitSeq(strings.TrimPrefix(dir, w.root+"/"), "/") {
+		path = filepath.Join(path, component)
+		if exists(filepath.Join(path, ".git")) {
+			return path
+		}
+	}
+
+	return ""
 }
 
 func (w Root) inside(path string) bool {

@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 
@@ -29,6 +30,18 @@ import (
 	"github.com/Warashi/chelly/internal/session"
 	"github.com/spf13/cobra"
 )
+
+// startSession returns the mounts of --handoff and sets the session name.
+func startSession(
+	ctx context.Context, cfg *config.Config, opts runOptions, currentDir string, stderr io.Writer,
+) ([]string, error) {
+	mounts, err := handoffSession(ctx, *cfg, opts, currentDir, stderr)
+	if err != nil {
+		return nil, err
+	}
+
+	return mounts, nameSession(cfg, opts, len(mounts) > 0, currentDir)
+}
 
 // handoffSession returns the mounts of the handoff name and waits until no
 // other container uses a clone this run writes to: the collected clones and
@@ -72,6 +85,34 @@ func handoffSession(
 	}
 
 	return plan.Mounts, nil
+}
+
+// nameSession sets the session name for the container: --session-name, the
+// collected handoff, or the place the run starts in.
+func nameSession(cfg *config.Config, opts runOptions, collected bool, currentDir string) error {
+	name := opts.session
+
+	switch {
+	case opts.sessionSet:
+	case collected:
+		name = opts.handoff
+	default:
+		name = session.New(cfg.HandoffRoot, cfg.HandoffGhqRoot, cfg.AdditionalMounts).Name(currentDir)
+	}
+
+	if name == "" {
+		return ErrEmptySessionName
+	}
+
+	if err := os.Setenv(sessionNameEnv, name); err != nil {
+		return fmt.Errorf("setting %s: %w", sessionNameEnv, err)
+	}
+
+	if !slices.Contains(cfg.InheritEnv, sessionNameEnv) {
+		cfg.InheritEnv = append(slices.Clone(cfg.InheritEnv), sessionNameEnv)
+	}
+
+	return nil
 }
 
 func completeHandoff(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {

@@ -35,16 +35,24 @@ const (
 	flagHandoff   = "handoff"
 	flagProfile   = "profile"
 	flagWorkspace = "workspace"
+	flagSession   = "session-name"
 
 	// agentProfileEnv names the selected profile for the container runtime, so a
 	// runtime wrapper can pick, e.g., the network of the profile.
 	agentProfileEnv = "CHELLY_AGENT_PROFILE"
+
+	// sessionNameEnv carries the session name into the container, where, e.g.,
+	// the entrypoint can hand it to the agent.
+	sessionNameEnv = "CHELLY_SESSION_NAME"
 
 	busyInterval = 500 * time.Millisecond
 )
 
 // ErrUnknownProfile is returned when --profile names a profile the configuration lacks.
 var ErrUnknownProfile = errors.New("unknown profile")
+
+// ErrEmptySessionName is returned when --session-name is empty.
+var ErrEmptySessionName = errors.New("empty session name")
 
 // ErrUnknownWorkspace is returned when --workspace names a workspace the configuration lacks.
 var ErrUnknownWorkspace = errors.New("unknown workspace")
@@ -59,31 +67,35 @@ type runOptions struct {
 	handoff   string
 	profile   string
 	workspace string
+	session   string
 	// The Set fields tell an empty NAME from a missing flag.
 	handoffSet   bool
 	profileSet   bool
 	workspaceSet bool
+	sessionSet   bool
 }
 
 func newRunCommand() *cobra.Command {
 	opts := runOptions{
-		handoff: "", profile: "", workspace: "",
-		handoffSet: false, profileSet: false, workspaceSet: false,
+		handoff: "", profile: "", workspace: "", session: "",
+		handoffSet: false, profileSet: false, workspaceSet: false, sessionSet: false,
 	}
 
 	runCmd := &cobra.Command{
-		Use:   "run [--handoff NAME] [--profile NAME] [--workspace NAME] [--] [command [args...]]",
+		Use:   "run [--handoff NAME] [--profile NAME] [--workspace NAME] [--session-name NAME] [--] [command [args...]]",
 		Short: "Run a command in the chelly container",
 		Long: `Run a command inside the chelly container, mounting the current directory.
 
 --handoff NAME also mounts every agent clone of the handoff NAME at its ghq path.
 --profile NAME passes the profile NAME to the runtime as CHELLY_AGENT_PROFILE.
---workspace NAME adds the mounts of the configured workspace NAME.`,
+--workspace NAME adds the mounts of the configured workspace NAME.
+The session name is passed as CHELLY_SESSION_NAME.`,
 		SilenceUsage: true,
 		RunE: func(cobraCmd *cobra.Command, args []string) error {
 			opts.handoffSet = cobraCmd.Flags().Changed(flagHandoff)
 			opts.profileSet = cobraCmd.Flags().Changed(flagProfile)
 			opts.workspaceSet = cobraCmd.Flags().Changed(flagWorkspace)
+			opts.sessionSet = cobraCmd.Flags().Changed(flagSession)
 
 			return run(cobraCmd.Context(), opts, args, cobraCmd.ErrOrStderr())
 		},
@@ -94,6 +106,7 @@ func newRunCommand() *cobra.Command {
 	runCmd.Flags().StringVar(&opts.handoff, flagHandoff, "", "mount every agent clone of the handoff `NAME`")
 	runCmd.Flags().StringVar(&opts.profile, flagProfile, "", "pass the profile `NAME` to the runtime")
 	runCmd.Flags().StringVar(&opts.workspace, flagWorkspace, "", "add the mounts of the workspace `NAME`")
+	runCmd.Flags().StringVar(&opts.session, flagSession, "", "name the session `NAME` instead of after where it runs")
 
 	_ = runCmd.RegisterFlagCompletionFunc(flagHandoff, completeHandoff)
 	_ = runCmd.RegisterFlagCompletionFunc(flagProfile, completeProfile)
@@ -122,7 +135,7 @@ func run(ctx context.Context, opts runOptions, args []string, stderr io.Writer) 
 		return fmt.Errorf("getting working directory: %w", err)
 	}
 
-	sessionMounts, err := handoffSession(ctx, cfg, opts, currentDir, stderr)
+	sessionMounts, err := startSession(ctx, &cfg, opts, currentDir, stderr)
 	if err != nil {
 		return err
 	}

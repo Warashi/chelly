@@ -271,6 +271,32 @@ func TestTarget_IsTheCloneAroundTheDirectory(t *testing.T) {
 	}
 }
 
+func TestName_NamesTheSessionAfterWhereItRuns(t *testing.T) {
+	t.Parallel()
+
+	fixt := newFixture(t)
+	clone := fixt.clone(t, "github.com/acme/lib/x-"+hex.EncodeToString([]byte(login)))
+	repo := filepath.Join(t.TempDir(), "app")
+	plain := t.TempDir()
+
+	for _, dir := range []string{filepath.Join(clone, "sub"), filepath.Join(repo, ".git"), filepath.Join(repo, "src")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for dir, want := range map[string]string{
+		filepath.Join(clone, "sub"): "lib / " + login,
+		fixt.fixed:                  "notes / notes",
+		filepath.Join(repo, "src"):  "app",
+		plain:                       filepath.Base(plain),
+	} {
+		if got := fixt.handoffRoot().Name(dir); got != want {
+			t.Errorf("Name(%s) = %q, want %q", dir, got, want)
+		}
+	}
+}
+
 func TestIsDefaultBranch(t *testing.T) {
 	t.Parallel()
 

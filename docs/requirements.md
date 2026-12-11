@@ -14,7 +14,7 @@ Build the chelly container image.
 - Auto-detects the container runtime: tries `container`, `podman`, `docker` in order
 - `--no-cache`: disables the build cache
 
-### `chelly run [--handoff NAME] [--profile NAME] [--workspace NAME] [--] [command [args...]]`
+### `chelly run [--handoff NAME] [--profile NAME] [--workspace NAME] [--session-name NAME] [--] [command [args...]]`
 
 Run a command inside the chelly container.
 
@@ -47,6 +47,7 @@ Run a command inside the chelly container.
   - `main` and `master` name no handoff; they start a run without collected clones and a warning
   - Fails without starting when no clone of NAME exists or NAME is invalid or empty
 - Refuses to start while another running container mounts a clone the run writes to: the collected clones and the clone around the current directory, but not the `additional_mounts` clones inside `handoff_root` or the root itself. Busy clones are rechecked every 0.5 s for 10 s, because a restarted agent starts before the runtime removes its old container. Running containers are listed with `ps --quiet` and their mounts with `inspect`; when `ps` fails, the run does not start, and a non-zero `inspect` still counts what it printed, because a container that stops in between makes it fail
+- Sets `CHELLY_SESSION_NAME` in the container, e.g. for the entrypoint to hand it to the agent. The name is `--session-name NAME` (an empty NAME fails), else the handoff NAME when `--handoff` collected clones, else `<repo> / <handoff name>` inside a clone below `handoff_root`, else the name of the Git working tree around the current directory, else the name of the current directory
 - Completes `--handoff` with the names it would collect, described by their projects, `--profile` with `profiles`, and `--workspace` with the configured workspaces
 
 ### `chelly config list`
