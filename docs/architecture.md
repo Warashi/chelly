@@ -16,6 +16,7 @@ The implementation is split by feature under `internal`:
 | `internal/container` | Container argument construction, TTY detection, command execution  |
 | `internal/git`       | Git metadata resolution for linked worktree-aware runtime mounts   |
 | `internal/handoff`   | Handoff names and IDs, and moving history to and from agent clones |
+| `internal/ignorecheck` | Rejecting commits that start tracking paths the owner's trusted ignore rules exclude |
 
 ## Config loading
 
