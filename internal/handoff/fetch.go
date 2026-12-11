@@ -48,7 +48,7 @@ func (h *Handoffs) Fetch(ctx context.Context, name string) error {
 		return err
 	}
 
-	if err := h.receiveBundle(ctx, rec); err != nil {
+	if err := h.receiveBundle(ctx, owner, rec); err != nil {
 		return err
 	}
 
@@ -75,7 +75,7 @@ func (h *Handoffs) Fetch(ctx context.Context, name string) error {
 
 // receiveBundle stores the agent's bundle as the remote's URL, replacing the
 // previous one only after it verifies.
-func (h *Handoffs) receiveBundle(ctx context.Context, rec record) error {
+func (h *Handoffs) receiveBundle(ctx context.Context, owner repo, rec record) error {
 	if err := os.MkdirAll(filepath.Dir(rec.bundle), dirPerm); err != nil {
 		return fmt.Errorf("creating bundle directory: %w", err)
 	}
@@ -97,6 +97,10 @@ func (h *Handoffs) receiveBundle(ctx context.Context, rec record) error {
 		return runErr
 	}
 
+	if err := owner.run(ctx, nil, io.Discard, "bundle", "verify", "--quiet", tmp); err != nil {
+		return err
+	}
+
 	if err := os.Rename(tmp, rec.bundle); err != nil {
 		return fmt.Errorf("storing bundle: %w", err)
 	}
@@ -108,10 +112,6 @@ func (h *Handoffs) receiveBundle(ctx context.Context, rec record) error {
 // stored under. Older refs of the remote are deleted first: a ref left from
 // another branch would only mislead, and feat/topic would block feat.
 func fetchBundle(ctx context.Context, owner repo, rec record) (string, error) {
-	if err := owner.run(ctx, nil, io.Discard, "bundle", "verify", "--quiet", rec.bundle); err != nil {
-		return "", err
-	}
-
 	heads, err := owner.output(ctx, "bundle", "list-heads", rec.bundle)
 	if err != nil {
 		return "", err
