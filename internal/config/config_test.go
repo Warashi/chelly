@@ -47,6 +47,7 @@ const (
 	keyRuntimeOptionsRun   = "runtime_options.podman.run"
 	keyRuntimeOptionsBuild = "runtime_options.podman.build"
 	testCaseNameEmpty      = "empty"
+	testHandoffRoot        = "/srv/workspaces"
 )
 
 func assertStringSlice(t *testing.T, name string, got, want []string) {
@@ -71,6 +72,7 @@ func TestFormatConfig_RoundTrip(t *testing.T) {
 		RuntimeOptions: []config.RuntimeOption{
 			{Runtime: testRuntimePodman, Subcommand: config.SubcommandRun, Args: []string{testExtraArg}},
 		},
+		HandoffRoot: testHandoffRoot,
 	}
 
 	out, err := config.FormatConfig(original)
@@ -122,6 +124,7 @@ func TestGetConfigValue(t *testing.T) {
 		RuntimeOptions: []config.RuntimeOption{
 			{Runtime: testRuntimePodman, Subcommand: config.SubcommandRun, Args: []string{testExtraArg, testExtraArg2}},
 		},
+		HandoffRoot: testHandoffRoot,
 	}
 
 	cases := []struct {
@@ -136,6 +139,7 @@ func TestGetConfigValue(t *testing.T) {
 		{"inherit_env", testInheritEnv + "," + testInheritEnv2},
 		{"env_files", testEnvFile + "," + testEnvFile2},
 		{keyRuntimeOptionsRun, testExtraArg + "," + testExtraArg2},
+		{"handoff_workspaces", testHandoffRoot},
 	}
 
 	for _, testCase := range cases {
@@ -166,6 +170,7 @@ func TestGetConfigValue_RuntimeOptionsUnsetReturnsEmpty(t *testing.T) {
 		InheritEnv:       nil,
 		EnvFiles:         nil,
 		RuntimeOptions:   nil,
+		HandoffRoot:      "",
 	}, keyRuntimeOptionsBuild)
 	if err != nil {
 		t.Fatalf("GetConfigValue: %v", err)
@@ -188,6 +193,7 @@ func TestGetConfigValue_RuntimeOptionsInvalidSubcommand(t *testing.T) {
 		InheritEnv:       nil,
 		EnvFiles:         nil,
 		RuntimeOptions:   nil,
+		HandoffRoot:      "",
 	}, "runtime_options.podman.exec")
 	if err == nil {
 		t.Fatal("expected error for invalid subcommand, got nil")
@@ -214,6 +220,7 @@ func TestGetConfigValue_UnknownKey(t *testing.T) {
 				InheritEnv:       nil,
 				EnvFiles:         nil,
 				RuntimeOptions:   nil,
+				HandoffRoot:      "",
 			}, key)
 			if err == nil {
 				t.Fatal("expected error for unknown key, got nil")
@@ -646,6 +653,7 @@ init = true
 	t.Setenv("CHELLY_INHERIT_ENV", testInheritEnv+","+testInheritEnv2)
 	t.Setenv("CHELLY_ENV_FILES", testEnvFile+","+testEnvFile2)
 	t.Setenv("CHELLY_INIT", "false")
+	t.Setenv("CHELLY_HANDOFF_WORKSPACES", testHandoffRoot)
 
 	cfg, err := config.LoadConfigFrom(dir)
 	if err != nil {
@@ -670,6 +678,24 @@ init = true
 
 	if cfg.Init {
 		t.Error("Init: got true, want false")
+	}
+
+	if cfg.HandoffRoot != testHandoffRoot {
+		t.Errorf("HandoffRoot: got %q, want %q", cfg.HandoffRoot, testHandoffRoot)
+	}
+}
+
+func TestLoadConfigFrom_HandoffRootDefaultsToXDGDataHome(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+
+	cfg, err := config.LoadConfigFrom(t.TempDir())
+	if err != nil {
+		t.Fatalf("LoadConfigFrom: %v", err)
+	}
+
+	if want := filepath.Join(data, "chelly", "workspaces"); cfg.HandoffRoot != want {
+		t.Errorf("HandoffRoot: got %q, want %q", cfg.HandoffRoot, want)
 	}
 }
 
@@ -767,6 +793,7 @@ func TestResolveRuntimeArgs(t *testing.T) {
 		RuntimeOptions: []config.RuntimeOption{
 			{Runtime: testRuntimePodman, Subcommand: config.SubcommandRun, Args: []string{testExtraArg}},
 		},
+		HandoffRoot: "",
 	}
 
 	assertStringSlice(t, "run", config.ResolveRuntimeArgs(cfg, config.SubcommandRun), []string{testExtraArg})
@@ -787,6 +814,7 @@ func TestResolveRuntimeArgs_UsesContainerCmdBasename(t *testing.T) {
 		RuntimeOptions: []config.RuntimeOption{
 			{Runtime: testRuntimePodman, Subcommand: config.SubcommandRun, Args: []string{testExtraArg}},
 		},
+		HandoffRoot: "",
 	}
 
 	assertStringSlice(t, "run", config.ResolveRuntimeArgs(cfg, config.SubcommandRun), []string{testExtraArg})
@@ -806,6 +834,7 @@ func TestResolveRuntimeArgs_IgnoresOtherRuntime(t *testing.T) {
 		RuntimeOptions: []config.RuntimeOption{
 			{Runtime: testRuntimePodman, Subcommand: config.SubcommandRun, Args: []string{testExtraArg}},
 		},
+		HandoffRoot: "",
 	}
 
 	assertStringSlice(t, "run", config.ResolveRuntimeArgs(cfg, config.SubcommandRun), nil)
@@ -823,6 +852,7 @@ func TestResolveRuntimeArgs_EnvVarOverridesConfig(t *testing.T) {
 		RuntimeOptions: []config.RuntimeOption{
 			{Runtime: testRuntimePodman, Subcommand: config.SubcommandRun, Args: []string{testExtraArg}},
 		},
+		HandoffRoot: "",
 	}
 
 	t.Setenv("CHELLY_RUNTIME_OPTIONS_PODMAN_RUN", testExtraArg2)

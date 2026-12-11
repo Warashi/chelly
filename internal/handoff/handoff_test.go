@@ -1,0 +1,415 @@
+/*
+Copyright © 2026 Shinnosuke Sawada-Dazai <3600530+Warashi@users.noreply.github.com>
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package handoff_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Warashi/chelly/internal/handoff"
+)
+
+func TestMain(m *testing.M) {
+	home, err := os.MkdirTemp("", "handoff-home-")
+	if err != nil {
+		panic(err)
+	}
+
+	for name, value := range map[string]string{
+		"HOME":                home,
+		"XDG_CONFIG_HOME":     filepath.Join(home, ".config"),
+		"GIT_CONFIG_GLOBAL":   os.DevNull,
+		"GIT_CONFIG_NOSYSTEM": "1",
+		"GIT_AUTHOR_NAME":     "Test",
+		"GIT_AUTHOR_EMAIL":    "test@example.invalid",
+		"GIT_COMMITTER_NAME":  "Test",
+		"GIT_COMMITTER_EMAIL": "test@example.invalid",
+	} {
+		if err := os.Setenv(name, value); err != nil {
+			panic(err)
+		}
+	}
+
+	code := m.Run()
+
+	_ = os.RemoveAll(home)
+
+	os.Exit(code)
+}
+
+// localAgent runs agent scripts with the host's bash, standing in for the
+// container. It records whether any script was given a non-nil stdin.
+type localAgent struct {
+	root string
+}
+
+func (a localAgent) Run(ctx context.Context, script string, args []string, stdin io.Reader, stdout io.Writer) error {
+	//nolint:gosec // test agent running the embedded scripts
+	cmd := exec.CommandContext(ctx, "bash", append([]string{"-euc", script, "bash"}, args...)...)
+	cmd.Dir = a.root
+	cmd.Stdin = stdin
+	cmd.Stdout = stdout
+
+	var stderr bytes.Buffer
+
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%w: %s", err, stderr.String())
+	}
+
+	return nil
+}
+
+type env struct {
+	t     *testing.T
+	root  string
+	owner string
+	out   bytes.Buffer
+}
+
+const (
+	testName  = "topic"
+	mainRef   = "main"
+	remote    = "handoff-" + testName
+	agentFile = "agent.txt"
+	agentWork = "work\n"
+)
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+
+	tmp := t.TempDir()
+	testEnv := &env{
+		t:     t,
+		root:  filepath.Join(tmp, "workspaces"),
+		owner: filepath.Join(tmp, "ghq", "example.com", "o", "repo"),
+		out:   bytes.Buffer{},
+	}
+
+	if err := os.MkdirAll(testEnv.root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	testEnv.git(tmp, "init", "-q", "-b", mainRef, testEnv.owner)
+	testEnv.git(testEnv.owner, "config", "ghq.root", filepath.Join(tmp, "ghq"))
+	testEnv.git(testEnv.owner, "config", "commit.gpgSign", "false")
+	testEnv.commit(testEnv.owner, map[string]string{"README": "base\n", ".gitignore": "*.log\n"})
+
+	return testEnv
+}
+
+func (e *env) handoffs() *handoff.Handoffs {
+	return &handoff.Handoffs{
+		Root: e.root, Dir: e.owner, Agent: localAgent{root: e.root}, Out: &e.out, Err: io.Discard,
+	}
+}
+
+func (e *env) clone() string {
+	return filepath.Join(e.root, "example.com", "o", "repo", testName)
+}
+
+func (e *env) git(dir string, args ...string) string {
+	e.t.Helper()
+
+	//nolint:gosec // test helper running git on test-owned repositories
+	cmd := exec.CommandContext(context.Background(), "git", append([]string{"-C", dir}, args...)...)
+
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		e.t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+
+	return strings.TrimSpace(string(out))
+}
+
+func (e *env) commit(dir string, files map[string]string) string {
+	e.t.Helper()
+
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			e.t.Fatal(err)
+		}
+
+		e.git(dir, "add", "-f", "--", name)
+	}
+
+	e.git(dir, "-c", "commit.gpgSign=false", "commit", "-q", "-m", "change")
+
+	return e.git(dir, "rev-parse", "HEAD")
+}
+
+func (e *env) create() {
+	e.t.Helper()
+
+	if err := e.handoffs().Create(context.Background(), testName, ""); err != nil {
+		e.t.Fatalf("Create: %v", err)
+	}
+}
+
+func (e *env) createOnBranch() {
+	e.t.Helper()
+	e.git(e.owner, "switch", "-q", "-c", testName)
+	e.create()
+}
+
+func TestCreateClonesHEADAndRecordsTheRemote(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	base := testEnv.git(testEnv.owner, "rev-parse", "HEAD")
+	testEnv.createOnBranch()
+
+	if got := testEnv.git(testEnv.clone(), "rev-parse", "HEAD"); got != base {
+		t.Errorf("clone HEAD = %s, want %s", got, base)
+	}
+
+	if got := testEnv.git(testEnv.clone(), "symbolic-ref", "--short", "HEAD"); got != testName {
+		t.Errorf("clone branch = %s, want %s", got, testName)
+	}
+
+	for key, want := range map[string]string{
+		"chelly-base": base, "chelly-branch": testName, "chelly-workspace": testEnv.clone(),
+	} {
+		if got := testEnv.git(testEnv.owner, "config", "remote."+remote+"."+key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+
+	if got := strings.TrimSpace(testEnv.out.String()); got != testEnv.clone() {
+		t.Errorf("output = %q, want the clone path", got)
+	}
+
+	if err := testEnv.handoffs().Create(context.Background(), testName, ""); !errors.Is(err, handoff.ErrHandoff) {
+		t.Errorf("second Create error = %v, want ErrHandoff", err)
+	}
+}
+
+func TestCreateFromCommitLeavesHEADAlone(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	base := testEnv.git(testEnv.owner, "rev-parse", "HEAD")
+	testEnv.commit(testEnv.owner, map[string]string{"later": "x"})
+
+	if err := testEnv.handoffs().Create(context.Background(), testName, base); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	if got := testEnv.git(testEnv.clone(), "rev-parse", "HEAD"); got != base {
+		t.Errorf("clone HEAD = %s, want %s", got, base)
+	}
+
+	if got := testEnv.git(testEnv.owner, "for-each-ref", "refs/chelly-handoff/"); got != "" {
+		t.Errorf("temporary ref left behind: %s", got)
+	}
+}
+
+func TestCreateRefusesRepositoriesOutsideGhq(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.git(testEnv.owner, "config", "ghq.root", t.TempDir())
+
+	err := testEnv.handoffs().Create(context.Background(), testName, "")
+	if !errors.Is(err, handoff.ErrHandoff) || !strings.Contains(err.Error(), "ghq") {
+		t.Errorf("Create error = %v, want a ghq root refusal", err)
+	}
+}
+
+func TestFetchCollectsAgentCommitsAndChecksThem(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.createOnBranch()
+	tip := testEnv.commit(testEnv.clone(), map[string]string{agentFile: agentWork})
+
+	if err := testEnv.handoffs().Fetch(context.Background(), testName); err != nil {
+		t.Fatalf("Fetch: %v\n%s", err, testEnv.out.String())
+	}
+
+	if got := testEnv.git(testEnv.owner, "rev-parse", remote+"/"+testName); got != tip {
+		t.Errorf("fetched tip = %s, want %s", got, tip)
+	}
+
+	if !strings.Contains(testEnv.out.String(), "commits 1") {
+		t.Errorf("output = %q, want the check summary", testEnv.out.String())
+	}
+}
+
+func TestFetchReportsIgnoredAdditions(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.createOnBranch()
+	testEnv.commit(testEnv.clone(), map[string]string{"debug.log": "x"})
+
+	err := testEnv.handoffs().Fetch(context.Background(), testName)
+	if !errors.Is(err, handoff.ErrIgnoredAdditions) {
+		t.Fatalf("Fetch error = %v, want ErrIgnoredAdditions", err)
+	}
+
+	if !strings.Contains(testEnv.out.String(), "debug.log") {
+		t.Errorf("output = %q, want the finding", testEnv.out.String())
+	}
+}
+
+func TestFetchFollowsTheBranchTheAgentCreated(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.createOnBranch()
+	testEnv.git(testEnv.clone(), "switch", "-q", "-c", "feat/topic")
+	tip := testEnv.commit(testEnv.clone(), map[string]string{agentFile: agentWork})
+
+	if err := testEnv.handoffs().Fetch(context.Background(), testName); err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+
+	if got := testEnv.git(testEnv.owner, "rev-parse", remote+"/feat/topic"); got != tip {
+		t.Errorf("fetched tip = %s, want %s", got, tip)
+	}
+
+	// The next fetch from another branch replaces the stale ref; feat would
+	// collide with feat/topic if it stayed.
+	testEnv.git(testEnv.clone(), "branch", "-m", "feat")
+	testEnv.commit(testEnv.clone(), map[string]string{agentFile: "more\n"})
+
+	if err := testEnv.handoffs().Fetch(context.Background(), testName); err != nil {
+		t.Fatalf("second Fetch: %v", err)
+	}
+
+	if refs := testEnv.git(testEnv.owner, "for-each-ref", "--format=%(refname)", "refs/remotes/"+remote+"/"); refs !=
+		"refs/remotes/"+remote+"/feat" {
+		t.Errorf("remote refs = %q, want only feat", refs)
+	}
+}
+
+func TestUpdateMovesTheCloneToTheOwnerTip(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.createOnBranch()
+	testEnv.git(testEnv.clone(), "switch", "-q", "-c", "agent-branch")
+	testEnv.commit(testEnv.clone(), map[string]string{agentFile: agentWork})
+
+	if err := testEnv.handoffs().Update(context.Background(), testName); !errors.Is(err, handoff.ErrHandoff) {
+		t.Fatalf("Update before fetch error = %v, want ErrHandoff", err)
+	}
+
+	if err := testEnv.handoffs().Fetch(context.Background(), testName); err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+
+	testEnv.git(testEnv.owner, "-c", "commit.gpgSign=false", "cherry-pick", remote+"/agent-branch")
+	tip := testEnv.git(testEnv.owner, "rev-parse", "HEAD")
+
+	if err := testEnv.handoffs().Update(context.Background(), testName); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+
+	if got := testEnv.git(testEnv.clone(), "rev-parse", "HEAD"); got != tip {
+		t.Errorf("clone HEAD = %s, want %s", got, tip)
+	}
+
+	if got := testEnv.git(testEnv.clone(), "branch", "--format=%(refname:short)"); got != testName {
+		t.Errorf("clone branches = %q, want only %s", got, testName)
+	}
+
+	if got := testEnv.git(testEnv.owner, "config", "remote."+remote+".chelly-base"); got != tip {
+		t.Errorf("chelly-base = %s, want %s", got, tip)
+	}
+}
+
+func TestSendDeliversOwnerRefsAndFetchChecksFromThem(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.createOnBranch()
+	testEnv.commit(testEnv.clone(), map[string]string{agentFile: agentWork})
+	sent := testEnv.commit(testEnv.owner, map[string]string{"owner.txt": "owner\n"})
+
+	if err := testEnv.handoffs().Send(context.Background(), testName, nil); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	if got := testEnv.git(testEnv.clone(), "rev-parse", "upstream/"+testName); got != sent {
+		t.Errorf("upstream = %s, want %s", got, sent)
+	}
+
+	testEnv.git(testEnv.clone(), "-c", "commit.gpgSign=false", "rebase", "-q", "upstream/"+testName)
+
+	if err := testEnv.handoffs().Fetch(context.Background(), testName); err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+
+	if got := testEnv.git(testEnv.owner, "config", "remote."+remote+".chelly-fetched-base"); got != sent {
+		t.Errorf("chelly-fetched-base = %s, want the sent commit %s", got, sent)
+	}
+
+	err := testEnv.handoffs().Send(context.Background(), testName, []string{remote + "/" + testName})
+	if !errors.Is(err, handoff.ErrHandoff) || !strings.Contains(err.Error(), "uncollected") {
+		t.Errorf("Send of a handoff ref error = %v, want a refusal", err)
+	}
+}
+
+func TestRemoveRefusesUncollectedWorkUnlessForced(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.createOnBranch()
+	testEnv.commit(testEnv.clone(), map[string]string{agentFile: agentWork})
+
+	if err := testEnv.handoffs().Remove(context.Background(), testName, false); !errors.Is(err, handoff.ErrHandoff) {
+		t.Fatalf("Remove error = %v, want ErrHandoff", err)
+	}
+
+	if err := testEnv.handoffs().Remove(context.Background(), testName, true); err != nil {
+		t.Fatalf("Remove --force: %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(testEnv.root, "example.com")); !os.IsNotExist(err) {
+		t.Errorf("empty parents of the clone were left: %v", err)
+	}
+
+	if got := testEnv.git(testEnv.owner, "remote"); got != "" {
+		t.Errorf("remotes = %q, want none", got)
+	}
+}
+
+func TestWherePrintsTheProjectDirectory(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+
+	if err := testEnv.handoffs().Where(context.Background()); err != nil {
+		t.Fatalf("Where: %v", err)
+	}
+
+	want := filepath.Join(testEnv.root, "example.com", "o", "repo")
+	if got := strings.TrimSpace(testEnv.out.String()); got != want {
+		t.Errorf("Where = %q, want %q", got, want)
+	}
+}

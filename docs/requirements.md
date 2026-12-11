@@ -48,7 +48,7 @@ Print all current effective configuration values in TOML format.
 
 Print the effective value of a single configuration key.
 
-- `key`: one of `container_cmd`, `config_home`, `workdir`, `init`, `additional_mounts`, `inherit_env`, `env_files`, or `runtime_options.<runtime>.<subcommand>`
+- `key`: one of `container_cmd`, `config_home`, `workdir`, `init`, `additional_mounts`, `inherit_env`, `env_files`, `handoff_workspaces`, or `runtime_options.<runtime>.<subcommand>`
 - For `additional_mounts`, `inherit_env`, `env_files`, and `runtime_options.<runtime>.<subcommand>`, prints values as a comma-separated string
 
 ### `chelly config set <key> <value>`
@@ -69,6 +69,43 @@ Each handoff has a NAME chosen by the owner and an ID derived from it. The ID is
 - A NAME that matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`, does not start with `x-`, and is a valid Git ref component (no `..`, no trailing `.` or `.lock`) is its own ID
 - Any other NAME becomes `x-` followed by the lowercase hex of its UTF-8 bytes; such IDs longer than 200 bytes are rejected
 - NAMEs with control characters are rejected
+
+The owner's repository must be below a ghq root (`ghq.root`, default `~/ghq`); its clones live at `<handoff_workspaces>/<ghq path>/<ID>`. The only state is the remote `handoff-<ID>` in the owner's repository: its URL is `<git common dir>/chelly-handoff/<ID>.bundle`, and `remote.handoff-<ID>.chelly-{base,branch,workspace,sent,fetched-base}` record the rest, so a linked worktree reaches the same clone. NAME defaults to the checked out branch.
+
+Everything that touches a clone runs on the agent side as `bash` in the chelly container, with the same image, mounts, `env_files`, and `runtime_options` as `chelly run` from `handoff_workspaces`, and:
+
+- never with `--tty`; stdin is a pipe or empty
+- without `SSH_AUTH_SOCK`, `SSH_AGENT_PID`, and `GIT_{AUTHOR,COMMITTER}_{NAME,EMAIL}`, even when `inherit_env` lists them
+- with Git ignoring the global and system configuration, and with background maintenance and the untracked cache disabled
+- refusing clone paths outside `<handoff_workspaces>/<ghq path>/<ID>`
+
+#### `chelly handoff create [NAME [COMMIT]]`
+
+Clone HEAD into a new clone on the current branch (or on a branch named after the ID when HEAD is detached) and record the remote. Initialized submodules are sent at their gitlinks; uninitialized ones are skipped with a warning. With COMMIT, clone that commit without moving HEAD and without sending submodules. Prints the clone path. Fails when the remote exists, when `handoff_workspaces` is not a directory, or outside a ghq root.
+
+#### `chelly handoff fetch [NAME]`
+
+Collect the commits between the base and the clone's HEAD, whichever branch the agent is on, into `refs/remotes/handoff-<ID>/<branch>` (the recorded branch when detached), after deleting the remote's older refs. Fails when the agent made no commits or the clone has uncommitted changes. Then checks the range:
+
+- The check starts at the nearest ancestor among the base and the commits recorded by `send`, never at refs in the clone, and is recorded as `chelly-fetched-base`
+- Every commit must have exactly the previous commit as parent; merges and new gitlinks are rejected
+- Each path a commit adds, including paths removed again later, is matched against the base's `.gitignore` files and the owner's global and info excludes; matches are printed as `ignored addition: …` lines and the command exits non-zero with the commits fetched for review
+
+#### `chelly handoff update [NAME]`
+
+Reset the clone to the tip of the recorded branch (or HEAD when none is recorded), send changed submodules, record the tip as the new base, and delete the remote's refs. The clone returns to its recorded branch and a branch the agent created is deleted. Fails while the clone has commits not fetched yet or uncommitted changes; prints that it is up to date when the clone is already on that tip and branch.
+
+#### `chelly handoff send [NAME [REF...]]`
+
+Place each REF (default: the recorded branch, or HEAD) at `refs/remotes/upstream/<branch>` in the clone, replacing earlier ones, without touching the clone's HEAD, index, or work tree, and record the commits as trusted starting points for `fetch`. REF must be a branch or a remote-tracking branch other than `handoff-*`. Submodules are not sent.
+
+#### `chelly handoff remove [NAME] [--force]`
+
+Delete the clone, its now empty parent directories, the remote, and the bundle. Without `--force`, fails while the clone has commits not fetched yet or uncommitted changes. A missing clone or remote is not an error.
+
+#### `chelly handoff where`
+
+Print `<handoff_workspaces>/<ghq path>` for the current repository.
 
 #### `chelly handoff id NAME`
 
@@ -94,6 +131,7 @@ Environment variables override config file values.
 | `inherit_env`          | `CHELLY_INHERIT_ENV`           | (empty)                      | Environment variable names inherited from `chelly run` into the container |
 | `env_files`            | `CHELLY_ENV_FILES`             | (empty)                      | Dotenv files passed to the container runtime via `--env-file` (see below) |
 | `runtime_options`      | `CHELLY_RUNTIME_OPTIONS_<RUNTIME>_<SUBCOMMAND>` | (empty)      | Extra arguments for a specific container runtime and subcommand (see below) |
+| `handoff_workspaces`   | `CHELLY_HANDOFF_WORKSPACES`    | `$XDG_DATA_HOME/chelly/workspaces` | Root of the agent clones of `chelly handoff`         |
 
 ### `runtime_options`
 

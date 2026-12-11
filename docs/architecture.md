@@ -89,6 +89,12 @@ Unit tests inject the command runner (`checkImageWith`) instead of invoking a ru
 
 - Image: `chelly:latest` (hardcoded); `build` tags it and `run` references it through the same `container.ImageName` constant, which is also what the local-image policy checks
 
+## Handoff
+
+`internal/handoff` keeps the owner side and the agent side apart. The owner side runs `git` in the owner's repository; everything that reads or writes a clone is one of the embedded scripts in `internal/handoff/scripts`, run behind `prelude.sh` (Git configuration isolation and the clone path guard) through the `Agent` interface. `internal/cmd` implements `Agent` with the same `container.RunArgs` as `run`, but as a child process with pipes, so bundles flow through stdin and stdout; tests implement it with the host's `bash`. Bundles are written to temporary files before they reach the agent, so a failed `git bundle create` never starts a script.
+
+The fetch check lives in `internal/ignorecheck`, which takes the owner's Git directory as the object repository and the owner's checkout as the policy, and evaluates paths with `git check-ignore --no-index` in a scratch repository holding only the trusted rules.
+
 ## TTY detection
 
 `IsTTY(f *os.File) bool` uses `term.IsTerminal` (an isatty-style termios ioctl) rather than `os.ModeCharDevice`, because `/dev/null` is also a character device and must not count as a terminal. `run` always adds `--interactive` so piped protocols can keep reading stdin, and adds `--tty` only when both stdin and stdout are TTYs.

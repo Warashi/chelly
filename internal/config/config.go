@@ -40,6 +40,7 @@ const (
 	keyEnvFiles         = "env_files"
 	keyInit             = "init"
 	keyRuntimeOptions   = "runtime_options"
+	keyHandoffRoot      = "handoff_workspaces"
 )
 
 const (
@@ -95,6 +96,7 @@ type Config struct {
 	InheritEnv       []string        `toml:"inherit_env"`
 	EnvFiles         []string        `toml:"env_files"`
 	RuntimeOptions   []RuntimeOption `toml:"runtime_options"`
+	HandoffRoot      string          `toml:"handoff_workspaces"`
 }
 
 // validConfigKeys is the list of all valid static configuration key names.
@@ -107,6 +109,7 @@ var validConfigKeys = []string{
 	keyAdditionalMounts,
 	keyInheritEnv,
 	keyEnvFiles,
+	keyHandoffRoot,
 }
 
 // FormatConfig serializes cfg to a TOML string representing the effective configuration.
@@ -126,24 +129,22 @@ func GetConfigValue(cfg Config, key string) (string, error) {
 		return getRuntimeOptionValue(cfg, runtime, subcommand)
 	}
 
-	switch key {
-	case "container_cmd":
-		return cfg.ContainerCmd, nil
-	case "config_home":
-		return cfg.ConfigHome, nil
-	case "workdir":
-		return cfg.Workdir, nil
-	case keyInit:
-		return strconv.FormatBool(cfg.Init), nil
-	case keyAdditionalMounts:
-		return strings.Join(cfg.AdditionalMounts, ","), nil
-	case keyInheritEnv:
-		return strings.Join(cfg.InheritEnv, ","), nil
-	case keyEnvFiles:
-		return strings.Join(cfg.EnvFiles, ","), nil
-	default:
-		return "", fmt.Errorf("%w %q: valid keys are %s", ErrUnknownConfigKey, key, strings.Join(validConfigKeys, ", "))
+	values := map[string]string{
+		"container_cmd":     cfg.ContainerCmd,
+		"config_home":       cfg.ConfigHome,
+		"workdir":           cfg.Workdir,
+		keyInit:             strconv.FormatBool(cfg.Init),
+		keyAdditionalMounts: strings.Join(cfg.AdditionalMounts, ","),
+		keyInheritEnv:       strings.Join(cfg.InheritEnv, ","),
+		keyEnvFiles:         strings.Join(cfg.EnvFiles, ","),
+		keyHandoffRoot:      cfg.HandoffRoot,
 	}
+
+	if value, ok := values[key]; ok {
+		return value, nil
+	}
+
+	return "", fmt.Errorf("%w %q: valid keys are %s", ErrUnknownConfigKey, key, strings.Join(validConfigKeys, ", "))
 }
 
 func getRuntimeOptionValue(cfg Config, runtime, subcommand string) (string, error) {
@@ -501,6 +502,13 @@ func LoadConfigFrom(configDir string) (Config, error) {
 	viperInst.SetDefault("inherit_env", []string{})
 	viperInst.SetDefault("env_files", []string{})
 
+	handoffRoot, err := defaultHandoffRoot()
+	if err != nil {
+		return Config{}, err
+	}
+
+	viperInst.SetDefault(keyHandoffRoot, handoffRoot)
+
 	if err := viperInst.ReadInConfig(); err != nil {
 		var notFound viper.ConfigFileNotFoundError
 		if !errors.As(err, &notFound) {
@@ -532,5 +540,21 @@ func LoadConfigFrom(configDir string) (Config, error) {
 		InheritEnv:       configListValueFrom(viperInst, keyInheritEnv),
 		EnvFiles:         configListValueFrom(viperInst, keyEnvFiles),
 		RuntimeOptions:   runtimeOptions,
+		HandoffRoot:      viperInst.GetString(keyHandoffRoot),
 	}, nil
+}
+
+// defaultHandoffRoot is $XDG_DATA_HOME/chelly/workspaces, falling back to
+// ~/.local/share like the XDG base directory specification.
+func defaultHandoffRoot() (string, error) {
+	if xdg := os.Getenv("XDG_DATA_HOME"); xdg != "" {
+		return filepath.Join(xdg, "chelly", "workspaces"), nil
+	}
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("getting home dir: %w", err)
+	}
+
+	return filepath.Join(home, ".local", "share", "chelly", "workspaces"), nil
 }
