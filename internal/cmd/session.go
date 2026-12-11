@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 
@@ -95,15 +96,26 @@ func completeProfile(_ *cobra.Command, _ []string, toComplete string) ([]string,
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 
-	var names []string
+	return withPrefix(cfg.Profiles, toComplete), cobra.ShellCompDirectiveNoFileComp
+}
 
-	for name := range cfg.Profiles {
-		if strings.HasPrefix(name, toComplete) {
-			names = append(names, name)
+func completeWorkspace(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+
+	return withPrefix(slices.Sorted(maps.Keys(cfg.Workspaces)), toComplete), cobra.ShellCompDirectiveNoFileComp
+}
+
+func withPrefix(names []string, prefix string) []string {
+	var matched []string
+
+	for _, name := range names {
+		if strings.HasPrefix(name, prefix) {
+			matched = append(matched, name)
 		}
 	}
 
-	slices.Sort(names)
-
-	return names, cobra.ShellCompDirectiveNoFileComp
+	return matched
 }

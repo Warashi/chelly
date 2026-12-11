@@ -44,6 +44,7 @@ const (
 	keyHandoffGhqRoot   = "handoff_ghq_root"
 	keyHandoffSession   = "handoff_session_directory"
 	keyProfiles         = "profiles"
+	keyWorkspaces       = "workspaces"
 )
 
 const (
@@ -91,22 +92,23 @@ type RuntimeOption struct {
 
 // Config holds the chelly configuration.
 type Config struct {
-	ContainerCmd     string             `toml:"container_cmd"`
-	ConfigHome       string             `toml:"config_home"`
-	Workdir          string             `toml:"workdir"`
-	Init             bool               `toml:"init"`
-	AdditionalMounts []string           `toml:"additional_mounts"`
-	InheritEnv       []string           `toml:"inherit_env"`
-	EnvFiles         []string           `toml:"env_files"`
-	RuntimeOptions   []RuntimeOption    `toml:"runtime_options"`
-	HandoffRoot      string             `toml:"handoff_root"`
-	HandoffGhqRoot   string             `toml:"handoff_ghq_root"`
-	HandoffSession   string             `toml:"handoff_session_directory"`
-	Profiles         map[string]Profile `toml:"profiles"`
+	ContainerCmd     string               `toml:"container_cmd"`
+	ConfigHome       string               `toml:"config_home"`
+	Workdir          string               `toml:"workdir"`
+	Init             bool                 `toml:"init"`
+	AdditionalMounts []string             `toml:"additional_mounts"`
+	InheritEnv       []string             `toml:"inherit_env"`
+	EnvFiles         []string             `toml:"env_files"`
+	RuntimeOptions   []RuntimeOption      `toml:"runtime_options"`
+	HandoffRoot      string               `toml:"handoff_root"`
+	HandoffGhqRoot   string               `toml:"handoff_ghq_root"`
+	HandoffSession   string               `toml:"handoff_session_directory"`
+	Profiles         []string             `toml:"profiles"`
+	Workspaces       map[string]Workspace `toml:"workspaces"`
 }
 
-// Profile holds the settings `run --profile` adds to a run.
-type Profile struct {
+// Workspace holds the settings `run --workspace` adds to a run.
+type Workspace struct {
 	AdditionalMounts []string `mapstructure:"additional_mounts" toml:"additional_mounts"`
 }
 
@@ -123,6 +125,7 @@ var validConfigKeys = []string{
 	keyHandoffRoot,
 	keyHandoffGhqRoot,
 	keyHandoffSession,
+	keyProfiles,
 }
 
 // FormatConfig serializes cfg to a TOML string representing the effective configuration.
@@ -150,6 +153,7 @@ func GetConfigValue(cfg Config, key string) (string, error) {
 		keyAdditionalMounts: strings.Join(cfg.AdditionalMounts, ","),
 		keyInheritEnv:       strings.Join(cfg.InheritEnv, ","),
 		keyEnvFiles:         strings.Join(cfg.EnvFiles, ","),
+		keyProfiles:         strings.Join(cfg.Profiles, ","),
 		keyHandoffRoot:      cfg.HandoffRoot,
 		keyHandoffGhqRoot:   cfg.HandoffGhqRoot,
 		keyHandoffSession:   cfg.HandoffSession,
@@ -219,7 +223,7 @@ func configListValueFrom(viperInst *viper.Viper, key string) []string {
 
 func parseConfigValue(key, value string) (any, error) {
 	switch key {
-	case keyAdditionalMounts, keyInheritEnv, keyEnvFiles:
+	case keyAdditionalMounts, keyInheritEnv, keyEnvFiles, keyProfiles:
 		return configListValue(value), nil
 	case keyInit:
 		b, err := strconv.ParseBool(value)
@@ -525,9 +529,9 @@ func LoadConfigFrom(configDir string) (Config, error) {
 		return Config{}, fmt.Errorf("parsing runtime_options: %w", err)
 	}
 
-	var profiles map[string]Profile
-	if err := viperInst.UnmarshalKey(keyProfiles, &profiles); err != nil {
-		return Config{}, fmt.Errorf("parsing profiles: %w", err)
+	var workspaces map[string]Workspace
+	if err := viperInst.UnmarshalKey(keyWorkspaces, &workspaces); err != nil {
+		return Config{}, fmt.Errorf("parsing workspaces: %w", err)
 	}
 
 	workdir := viperInst.GetString("workdir")
@@ -552,7 +556,8 @@ func LoadConfigFrom(configDir string) (Config, error) {
 		HandoffRoot:      viperInst.GetString(keyHandoffRoot),
 		HandoffGhqRoot:   viperInst.GetString(keyHandoffGhqRoot),
 		HandoffSession:   viperInst.GetString(keyHandoffSession),
-		Profiles:         profiles,
+		Profiles:         configListValueFrom(viperInst, keyProfiles),
+		Workspaces:       workspaces,
 	}, nil
 }
 

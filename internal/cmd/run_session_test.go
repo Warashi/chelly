@@ -33,6 +33,7 @@ const (
 	containerGhq   = "/home/user/ghq"
 	profileEnv     = "CHELLY_AGENT_PROFILE"
 	profileWeb     = "web"
+	nixMount       = "/nix:/nix:ro"
 	podmanIdleBody = `case "$1" in image) echo abc123;; ps) ;; *) exit 1;; esac`
 )
 
@@ -45,7 +46,8 @@ type launch struct {
 }
 
 // sessionFixture configures chelly with a handoff root, a notes clone the
-// configuration always mounts and that is the session directory, and a web profile.
+// configuration always mounts and that is the session directory, the daily and
+// web profiles, and a web workspace.
 func sessionFixture(t *testing.T, podmanBody string) (string, string) {
 	t.Helper()
 
@@ -60,12 +62,14 @@ func sessionFixture(t *testing.T, podmanBody string) (string, string) {
 	configHome := t.TempDir()
 	writeConfigFile(t, filepath.Join(configHome, "chelly"), `
 container_cmd = "`+podman+`"
-additional_mounts = ["/nix:/nix:ro", "`+notes+`:`+containerGhq+`/github.com/example/notes"]
+additional_mounts = ["`+nixMount+`", "`+notes+`:`+containerGhq+`/github.com/example/notes"]
 handoff_root = "`+root+`"
 handoff_ghq_root = "`+containerGhq+`"
 handoff_session_directory = "`+notes+`"
 
-[profiles.web]
+profiles = ["daily", "web"]
+
+[workspaces.web]
 additional_mounts = ["/web.json:/etc/managed.json:ro"]
 `)
 	t.Setenv("XDG_CONFIG_HOME", configHome)
@@ -116,19 +120,19 @@ func volumes(args []string) []string {
 }
 
 //nolint:paralleltest // sessionFixture sets the environment and the working directory
-func TestRunHandoff_MountsTheClonesAfterTheConfigAndProfileMounts(t *testing.T) {
+func TestRunHandoff_MountsTheClonesAfterTheConfigAndWorkspaceMounts(t *testing.T) {
 	root, notes := sessionFixture(t, podmanIdleBody)
 	lib := makeClone(t, root, "github.com/acme/lib/fix")
 	got := captureExec(t)
 
-	err := runChelly(t, "--handoff", "fix", "--profile", "web", "--", "claude", "--resume")
+	err := runChelly(t, "--handoff", "fix", "--profile", "daily", "--workspace", profileWeb, "--", "claude", "--resume")
 	if !errors.Is(err, errExecCaptured) {
 		t.Fatalf("run = %v, want the captured exec", err)
 	}
 
 	want := []string{
 		notes + ":" + notes,
-		"/nix:/nix:ro",
+		nixMount,
 		notes + ":" + containerGhq + "/github.com/example/notes",
 		"/web.json:/etc/managed.json:ro",
 		lib + ":" + containerGhq + "/github.com/acme/lib",
@@ -141,8 +145,8 @@ func TestRunHandoff_MountsTheClonesAfterTheConfigAndProfileMounts(t *testing.T) 
 		t.Errorf("command = %v, want claude --resume", tail)
 	}
 
-	if !strings.Contains(strings.Join(got.args, " "), "--workdir "+notes) || got.profile != profileWeb {
-		t.Errorf("args = %v, profile = %q, want the session directory and web", got.args, got.profile)
+	if !strings.Contains(strings.Join(got.args, " "), "--workdir "+notes) || got.profile != "daily" {
+		t.Errorf("args = %v, profile = %q, want the session directory and daily", got.args, got.profile)
 	}
 }
 
@@ -165,6 +169,36 @@ func TestRun_PassesFlagsAfterTheCommandToIt(t *testing.T) {
 }
 
 //nolint:paralleltest // sessionFixture sets the environment and the working directory
+func TestRun_ProfileAndWorkspaceAreSelectedSeparately(t *testing.T) {
+	_, notes := sessionFixture(t, podmanIdleBody)
+	got := captureExec(t)
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	base := []string{cwd + ":" + cwd, nixMount, notes + ":" + containerGhq + "/github.com/example/notes"}
+
+	if err := runChelly(t, "--profile", profileWeb); !errors.Is(err, errExecCaptured) {
+		t.Fatalf("run = %v, want the captured exec", err)
+	}
+
+	if mounts := volumes(got.args); !slices.Equal(mounts, base) || got.profile != profileWeb {
+		t.Errorf("--profile web: mounts = %v, profile = %q, want no added mounts and web", mounts, got.profile)
+	}
+
+	if err := runChelly(t, "--workspace", profileWeb); !errors.Is(err, errExecCaptured) {
+		t.Fatalf("run = %v, want the captured exec", err)
+	}
+
+	want := append(slices.Clone(base), "/web.json:/etc/managed.json:ro")
+	if mounts := volumes(got.args); !slices.Equal(mounts, want) || got.profile != "" {
+		t.Errorf("--workspace web: mounts = %v, profile = %q, want the web mounts and no profile", mounts, got.profile)
+	}
+}
+
+//nolint:paralleltest // sessionFixture sets the environment and the working directory
 func TestRun_RefusesUnknownProfilesAndHandoffs(t *testing.T) {
 	sessionFixture(t, podmanIdleBody)
 	got := captureExec(t)
@@ -175,6 +209,12 @@ func TestRun_RefusesUnknownProfilesAndHandoffs(t *testing.T) {
 
 	if err := runChelly(t, "--profile", ""); !errors.Is(err, cmd.ErrUnknownProfile) {
 		t.Errorf("run --profile '' = %v, want %v", err, cmd.ErrUnknownProfile)
+	}
+
+	for _, name := range []string{"nope", ""} {
+		if err := runChelly(t, "--workspace", name); !errors.Is(err, cmd.ErrUnknownWorkspace) {
+			t.Errorf("run --workspace %q = %v, want %v", name, err, cmd.ErrUnknownWorkspace)
+		}
 	}
 
 	for _, name := range []string{"nothing", "a\tb", ""} {
@@ -198,7 +238,7 @@ func TestRunHandoff_DefaultBranchNamesStartASingleSession(t *testing.T) {
 		t.Fatalf("run = %v, want the captured exec", err)
 	}
 
-	want := []string{notes + ":" + notes, "/nix:/nix:ro", notes + ":" + containerGhq + "/github.com/example/notes"}
+	want := []string{notes + ":" + notes, nixMount, notes + ":" + containerGhq + "/github.com/example/notes"}
 	if mounts := volumes(got.args); !slices.Equal(mounts, want) {
 		t.Errorf("mounts = %v, want %v", mounts, want)
 	}
@@ -259,7 +299,7 @@ func complete(t *testing.T, args ...string) []string {
 }
 
 //nolint:paralleltest // sessionFixture sets the environment and the working directory
-func TestRun_CompletesHandoffAndProfileNames(t *testing.T) {
+func TestRun_CompletesHandoffProfileAndWorkspaceNames(t *testing.T) {
 	root, _ := sessionFixture(t, podmanIdleBody)
 	makeClone(t, root, "github.com/acme/lib/fix")
 	makeClone(t, root, "github.com/example/app/fix")
@@ -269,7 +309,11 @@ func TestRun_CompletesHandoffAndProfileNames(t *testing.T) {
 		t.Errorf("handoff completion = %q, want %q", got, want)
 	}
 
-	if got := complete(t, "--profile", ""); !slices.Equal(got, []string{"web", ":4"}) {
-		t.Errorf("profile completion = %q, want web", got)
+	if got := complete(t, "--profile", ""); !slices.Equal(got, []string{"daily", profileWeb, ":4"}) {
+		t.Errorf("profile completion = %q, want daily and web", got)
+	}
+
+	if got := complete(t, "--workspace", "w"); !slices.Equal(got, []string{profileWeb, ":4"}) {
+		t.Errorf("workspace completion = %q, want web", got)
 	}
 }

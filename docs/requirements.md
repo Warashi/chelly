@@ -14,7 +14,7 @@ Build the chelly container image.
 - Auto-detects the container runtime: tries `container`, `podman`, `docker` in order
 - `--no-cache`: disables the build cache
 
-### `chelly run [--handoff NAME] [--profile NAME] [--] [command [args...]]`
+### `chelly run [--handoff NAME] [--profile NAME] [--workspace NAME] [--] [command [args...]]`
 
 Run a command inside the chelly container.
 
@@ -38,15 +38,16 @@ Run a command inside the chelly container.
 - Passes `--init` by default so the runtime's init process is PID 1 and reaps orphaned processes; the same flag is used on Podman, Docker, and Apple container. Setting `init = false` omits it, e.g. to join a shared PID namespace, which Podman refuses with `--init`. When the host has no init binary, the runtime's own start failure is shown as is
 - Replaces the `chelly` process with the container runtime, so the runtime's exit status, signal handling, TTY behavior, and process ownership pass through to the caller
 - Parses its own flags only before the command, so flags after the command go to the command
-- `--profile NAME` adds the `additional_mounts` of the configured profile NAME after the configured ones and sets `CHELLY_AGENT_PROFILE=NAME` for the runtime, e.g. for a runtime wrapper that picks a network per profile; without it, an inherited `CHELLY_AGENT_PROFILE` is removed. An unknown or empty NAME fails without starting
-- `--handoff NAME` mounts every clone of the handoff NAME under `handoff_root` at `<handoff_ghq_root>/<ghq path>`, after the profile mounts
+- `--profile NAME` sets `CHELLY_AGENT_PROFILE=NAME` for the runtime, e.g. for a runtime wrapper that picks a network per profile; without it, an inherited `CHELLY_AGENT_PROFILE` is removed. NAME must be listed in `profiles`; an unknown or empty NAME fails without starting
+- `--workspace NAME` adds the `additional_mounts` of the configured workspace NAME after the configured ones; an unknown or empty NAME fails without starting
+- `--handoff NAME` mounts every clone of the handoff NAME under `handoff_root` at `<handoff_ghq_root>/<ghq path>`, after the workspace mounts
   - Starts in `handoff_session_directory` when set, wherever it is invoked
   - Clones are the first directories with `.git` at least two levels below the root, found without following symlinks; the ghq path has at least two components
   - A project whose clone is an `additional_mounts` source inside `handoff_root` is always mounted from that clone, so its clones of NAME are skipped with a warning
   - `main` and `master` name no handoff; they start a run without collected clones and a warning
   - Fails without starting when no clone of NAME exists or NAME is invalid or empty
 - Refuses to start while another running container mounts a clone the run writes to: the collected clones and the clone around the current directory, but not the `additional_mounts` clones inside `handoff_root` or the root itself. Busy clones are rechecked every 0.5 s for 10 s, because a restarted agent starts before the runtime removes its old container. Running containers are listed with `ps --quiet` and their mounts with `inspect`; when `ps` fails, the run does not start, and a non-zero `inspect` still counts what it printed, because a container that stops in between makes it fail
-- Completes `--handoff` with the names it would collect, described by their projects, and `--profile` with the configured profiles
+- Completes `--handoff` with the names it would collect, described by their projects, `--profile` with `profiles`, and `--workspace` with the configured workspaces
 
 ### `chelly config list`
 
@@ -58,15 +59,15 @@ Print all current effective configuration values in TOML format.
 
 Print the effective value of a single configuration key.
 
-- `key`: one of `container_cmd`, `config_home`, `workdir`, `init`, `additional_mounts`, `inherit_env`, `env_files`, `handoff_root`, `handoff_ghq_root`, `handoff_session_directory`, or `runtime_options.<runtime>.<subcommand>`
-- For `additional_mounts`, `inherit_env`, `env_files`, and `runtime_options.<runtime>.<subcommand>`, prints values as a comma-separated string
+- `key`: one of `container_cmd`, `config_home`, `workdir`, `init`, `additional_mounts`, `inherit_env`, `env_files`, `handoff_root`, `handoff_ghq_root`, `handoff_session_directory`, `profiles`, or `runtime_options.<runtime>.<subcommand>`
+- For `additional_mounts`, `inherit_env`, `env_files`, `profiles`, and `runtime_options.<runtime>.<subcommand>`, prints values as a comma-separated string
 
 ### `chelly config set <key> <value>`
 
 Write a key-value pair to `config.toml`.
 
 - Creates the config file and its directory if they do not exist
-- For `additional_mounts`, `inherit_env`, `env_files`, and `runtime_options.<runtime>.<subcommand>`, `value` is a comma-separated list
+- For `additional_mounts`, `inherit_env`, `env_files`, `profiles`, and `runtime_options.<runtime>.<subcommand>`, `value` is a comma-separated list
 - For `init`, `value` is a boolean (`true`/`false`) and is written as a TOML boolean
 - Environment variable overrides still take precedence when reading back via `list`/`get`
 
@@ -163,7 +164,8 @@ Environment variables override config file values.
 | `handoff_root`         | `CHELLY_HANDOFF_ROOT`          | `$XDG_DATA_HOME/chelly/handoff` | Root of the agent clones of `chelly handoff`         |
 | `handoff_ghq_root`     | `CHELLY_HANDOFF_GHQ_ROOT`      | `$HOME/ghq`                  | Container directory below which `run --handoff` mounts clones at their ghq path |
 | `handoff_session_directory` | `CHELLY_HANDOFF_SESSION_DIRECTORY` | (empty)            | Directory `run --handoff` starts in; empty keeps the current directory |
-| `profiles`             | (none)                         | (empty)                      | Profiles `run --profile` selects (see below)        |
+| `profiles`             | `CHELLY_PROFILES`              | (empty)                      | Profile names `run --profile` accepts (comma-separated for env var) |
+| `workspaces`           | (none)                         | (empty)                      | Mount sets `run --workspace` selects (see below)    |
 
 ### `runtime_options`
 
@@ -183,12 +185,12 @@ being run maps to `subcommand` (`run` for `chelly run`, `build` for `chelly buil
   `run`/`build` validate the loaded configuration.
 - `run` entries must not contain `--pull` (see `chelly run` above).
 
-### `profiles`
+### `workspaces`
 
-`profiles` maps a profile name to the settings `run --profile NAME` adds. A profile holds `additional_mounts`. Profiles are read only from the config file.
+`workspaces` maps a workspace name to the settings `run --workspace NAME` adds. A workspace holds `additional_mounts`. Workspaces are read only from the config file.
 
 ```toml
-[profiles.web]
+[workspaces.web]
 additional_mounts = ["/data/web.json:/etc/claude-code/managed-settings.json:ro"]
 ```
 
