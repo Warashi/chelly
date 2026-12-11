@@ -33,19 +33,20 @@ import (
 // other container uses a clone this run writes to: the collected clones and
 // the clone around the working directory.
 func handoffSession(
-	ctx context.Context, cfg config.Config, name, currentDir string, stderr io.Writer,
+	ctx context.Context, cfg config.Config, opts runOptions, currentDir string, stderr io.Writer,
 ) ([]string, error) {
 	workspace := session.New(cfg.HandoffRoot, cfg.HandoffGhqRoot, cfg.AdditionalMounts)
+	name, collect := opts.handoff, opts.handoffSet
 
 	if session.IsDefaultBranch(name) {
 		_, _ = fmt.Fprintf(stderr, "chelly: '%s' is a default branch name; starting a single session\n", name)
 
-		name = ""
+		collect = false
 	}
 
 	var plan session.Plan
 
-	if name != "" {
+	if collect {
 		var err error
 		if plan, err = workspace.Collect(name); err != nil {
 			return nil, fmt.Errorf("collecting handoff clones: %w", err)

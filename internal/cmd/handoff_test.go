@@ -163,7 +163,8 @@ func TestHandoff_SameNameAcrossRepositories(t *testing.T) {
 }
 
 func TestHandoffCreate_RunsTheAgentInTheWorkspaceRootWithoutOwnerSecrets(t *testing.T) {
-	podman, logFile := fakePodman(t, execAfterImage)
+	podman, logFile := fakePodman(t, `[ "$1" != run ] || [ -z "${CHELLY_AGENT_PROFILE:-}" ] || exit 99
+`+execAfterImage)
 	configHome := t.TempDir()
 	writeConfigFile(t, filepath.Join(configHome, "chelly"), `container_cmd = "`+podman+`"`)
 
@@ -171,6 +172,7 @@ func TestHandoffCreate_RunsTheAgentInTheWorkspaceRootWithoutOwnerSecrets(t *test
 		"XDG_CONFIG_HOME":     configHome,
 		"CHELLY_INHERIT_ENV":  "SSH_AUTH_SOCK,TERM",
 		"SSH_AUTH_SOCK":       "/owner/agent.sock",
+		profileEnv:            profileWeb,
 		"GIT_CONFIG_GLOBAL":   os.DevNull,
 		"GIT_CONFIG_NOSYSTEM": "1",
 		"GIT_AUTHOR_NAME":     ownerName,

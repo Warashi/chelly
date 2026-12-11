@@ -475,11 +475,13 @@ func newHandoffs(cobraCmd *cobra.Command, dir string, withAgent bool) (*handoff.
 }
 
 // ownerOnlyEnv must not reach the agent side: the owner's SSH agent would let
-// the agent authenticate as the owner, and agent commits must keep the
-// identity configured in the image.
+// the agent authenticate as the owner, agent commits must keep the identity
+// configured in the image, and a profile name inherited from an outer run
+// must not select a profile for the runtime.
 var ownerOnlyEnv = []string{
 	"SSH_AUTH_SOCK", "SSH_AGENT_PID",
 	"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL",
+	agentProfileEnv,
 }
 
 // containerAgent runs handoff scripts in the chelly container with the

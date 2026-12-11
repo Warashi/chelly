@@ -39,7 +39,6 @@ const (
 	// runtime wrapper can pick, e.g., the network of the profile.
 	agentProfileEnv = "CHELLY_AGENT_PROFILE"
 
-	busyWait     = 10 * time.Second
 	busyInterval = 500 * time.Millisecond
 )
 
@@ -49,13 +48,19 @@ var ErrUnknownProfile = errors.New("unknown profile")
 // execContainer replaces the process with the container runtime; tests swap it.
 var execContainer = container.Exec
 
+// busyWait is how long a run waits for another container to release a clone.
+var busyWait = 10 * time.Second
+
 type runOptions struct {
 	handoff string
 	profile string
+	// handoffSet and profileSet tell an empty NAME from a missing flag.
+	handoffSet bool
+	profileSet bool
 }
 
 func newRunCommand() *cobra.Command {
-	opts := runOptions{handoff: "", profile: ""}
+	opts := runOptions{handoff: "", profile: "", handoffSet: false, profileSet: false}
 
 	runCmd := &cobra.Command{
 		Use:   "run [--handoff NAME] [--profile NAME] [--] [command [args...]]",
@@ -66,6 +71,9 @@ func newRunCommand() *cobra.Command {
 --profile NAME adds the mounts of the configured profile NAME.`,
 		SilenceUsage: true,
 		RunE: func(cobraCmd *cobra.Command, args []string) error {
+			opts.handoffSet = cobraCmd.Flags().Changed(flagHandoff)
+			opts.profileSet = cobraCmd.Flags().Changed(flagProfile)
+
 			return run(cobraCmd.Context(), opts, args, cobraCmd.ErrOrStderr())
 		},
 	}
@@ -101,7 +109,7 @@ func run(ctx context.Context, opts runOptions, args []string, stderr io.Writer) 
 		return fmt.Errorf("getting working directory: %w", err)
 	}
 
-	sessionMounts, err := handoffSession(ctx, cfg, opts.handoff, currentDir, stderr)
+	sessionMounts, err := handoffSession(ctx, cfg, opts, currentDir, stderr)
 	if err != nil {
 		return err
 	}
@@ -142,7 +150,7 @@ func loadRunConfig(opts runOptions) (config.Config, error) {
 		return cfg, fmt.Errorf("loading config: %w", err)
 	}
 
-	if opts.handoff != "" && cfg.HandoffSession != "" {
+	if opts.handoffSet && cfg.HandoffSession != "" {
 		if err := os.Chdir(cfg.HandoffSession); err != nil {
 			return cfg, fmt.Errorf("entering the handoff session directory: %w", err)
 		}
@@ -153,7 +161,7 @@ func loadRunConfig(opts runOptions) (config.Config, error) {
 		}
 	}
 
-	if opts.profile == "" {
+	if !opts.profileSet {
 		return cfg, unsetenv(agentProfileEnv)
 	}
 

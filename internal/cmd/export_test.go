@@ -16,7 +16,10 @@ limitations under the License.
 
 package cmd
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // SetExecContainer replaces the exec of the container runtime for the test.
 func SetExecContainer(t *testing.T, exec func(string, []string) error) {
@@ -26,4 +29,14 @@ func SetExecContainer(t *testing.T, exec func(string, []string) error) {
 	execContainer = exec
 
 	t.Cleanup(func() { execContainer = previous })
+}
+
+// SetBusyWait replaces how long a run waits for a busy clone for the test.
+func SetBusyWait(t *testing.T, wait time.Duration) {
+	t.Helper()
+
+	previous := busyWait
+	busyWait = wait
+
+	t.Cleanup(func() { busyWait = previous })
 }

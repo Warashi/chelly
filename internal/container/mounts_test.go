@@ -55,6 +55,20 @@ esac`)
 	}
 }
 
+func TestMountSources_KeepsTheSourcesOfContainersThatStillExist(t *testing.T) {
+	t.Parallel()
+
+	runtime := fakeRuntime(t, `case "$1" in
+ps) printf 'abc\ngone\n' ;;
+inspect) printf '/a\n'; echo 'no such object: gone' >&2; exit 125 ;;
+esac`)
+
+	got, err := container.MountSources(t.Context(), runtime)
+	if err != nil || !slices.Equal(got, []string{"/a"}) {
+		t.Errorf("MountSources = %q, %v, want /a", got, err)
+	}
+}
+
 func TestMountSources_WithoutContainersDoesNotInspect(t *testing.T) {
 	t.Parallel()
 

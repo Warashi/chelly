@@ -26,11 +26,13 @@ import (
 	"testing"
 
 	"github.com/Warashi/chelly/internal/cmd"
+	"github.com/Warashi/chelly/internal/session"
 )
 
 const (
 	containerGhq   = "/home/user/ghq"
 	profileEnv     = "CHELLY_AGENT_PROFILE"
+	profileWeb     = "web"
 	podmanIdleBody = `case "$1" in image) echo abc123;; ps) ;; *) exit 1;; esac`
 )
 
@@ -139,14 +141,14 @@ func TestRunHandoff_MountsTheClonesAfterTheConfigAndProfileMounts(t *testing.T) 
 		t.Errorf("command = %v, want claude --resume", tail)
 	}
 
-	if !strings.Contains(strings.Join(got.args, " "), "--workdir "+notes) || got.profile != "web" {
+	if !strings.Contains(strings.Join(got.args, " "), "--workdir "+notes) || got.profile != profileWeb {
 		t.Errorf("args = %v, profile = %q, want the session directory and web", got.args, got.profile)
 	}
 }
 
 func TestRun_PassesFlagsAfterTheCommandToIt(t *testing.T) {
 	sessionFixture(t, podmanIdleBody)
-	t.Setenv(profileEnv, "web")
+	t.Setenv(profileEnv, profileWeb)
 	got := captureExec(t)
 
 	if err := runChelly(t, "claude", "--handoff", "x"); !errors.Is(err, errExecCaptured) {
@@ -171,7 +173,11 @@ func TestRun_RefusesUnknownProfilesAndHandoffs(t *testing.T) {
 		t.Errorf("run --profile nope = %v, want %v", err, cmd.ErrUnknownProfile)
 	}
 
-	for _, name := range []string{"nothing", "a\tb"} {
+	if err := runChelly(t, "--profile", ""); !errors.Is(err, cmd.ErrUnknownProfile) {
+		t.Errorf("run --profile '' = %v, want %v", err, cmd.ErrUnknownProfile)
+	}
+
+	for _, name := range []string{"nothing", "a\tb", ""} {
 		if err := runChelly(t, "--handoff", name); err == nil {
 			t.Errorf("run --handoff %q succeeded", name)
 		}
@@ -208,6 +214,31 @@ func TestRun_InACloneDoesNotStartWhenRunningContainersAreUnknown(t *testing.T) {
 
 	if err := runChelly(t); err == nil || got.called {
 		t.Errorf("run = %v, started = %v, want a refusal", err, got.called)
+	}
+}
+
+func TestRunHandoff_RefusesClonesAnotherContainerMounts(t *testing.T) {
+	root, notes := sessionFixture(t, `case "$1" in
+image) echo abc123 ;;
+ps) echo abc ;;
+inspect) printf '%s\n' /nix "$BUSY_CLONE" ;;
+*) exit 1 ;;
+esac`)
+	lib := makeClone(t, root, "github.com/acme/lib/fix")
+	app := makeClone(t, root, "github.com/example/app/fix")
+	got := captureExec(t)
+
+	t.Setenv("BUSY_CLONE", app+"/sub")
+	cmd.SetBusyWait(t, 0)
+
+	err := runChelly(t, "--handoff", "fix")
+	if !errors.Is(err, session.ErrBusy) || got.called {
+		t.Fatalf("run = %v, started = %v, want %v", err, got.called, session.ErrBusy)
+	}
+
+	message := err.Error()
+	if !strings.HasSuffix(message, ": "+app) || strings.Contains(message, lib) || strings.Contains(message, notes) {
+		t.Errorf("error = %q, want only %s", err, app)
 	}
 }
 

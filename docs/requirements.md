@@ -38,14 +38,14 @@ Run a command inside the chelly container.
 - Passes `--init` by default so the runtime's init process is PID 1 and reaps orphaned processes; the same flag is used on Podman, Docker, and Apple container. Setting `init = false` omits it, e.g. to join a shared PID namespace, which Podman refuses with `--init`. When the host has no init binary, the runtime's own start failure is shown as is
 - Replaces the `chelly` process with the container runtime, so the runtime's exit status, signal handling, TTY behavior, and process ownership pass through to the caller
 - Parses its own flags only before the command, so flags after the command go to the command
-- `--profile NAME` adds the `additional_mounts` of the configured profile NAME after the configured ones and sets `CHELLY_AGENT_PROFILE=NAME` for the runtime, e.g. for a runtime wrapper that picks a network per profile; without it, an inherited `CHELLY_AGENT_PROFILE` is removed. An unknown NAME fails without starting
+- `--profile NAME` adds the `additional_mounts` of the configured profile NAME after the configured ones and sets `CHELLY_AGENT_PROFILE=NAME` for the runtime, e.g. for a runtime wrapper that picks a network per profile; without it, an inherited `CHELLY_AGENT_PROFILE` is removed. An unknown or empty NAME fails without starting
 - `--handoff NAME` mounts every clone of the handoff NAME under `handoff_workspaces` at `<handoff_ghq_root>/<ghq path>`, after the profile mounts
   - Starts in `handoff_session_directory` when set, wherever it is invoked
   - Clones are the first directories with `.git` at least two levels below the root, found without following symlinks; the ghq path has at least two components
   - A project whose clone is an `additional_mounts` source inside `handoff_workspaces` is always mounted from that clone, so its clones of NAME are skipped with a warning
   - `main` and `master` name no handoff; they start a run without collected clones and a warning
-  - Fails without starting when no clone of NAME exists or NAME is invalid
-- Refuses to start while another running container mounts a clone the run writes to: the collected clones and the clone around the current directory, but not the `additional_mounts` clones inside `handoff_workspaces` or the root itself. Busy clones are rechecked every 0.5 s for 10 s, because a restarted agent starts before the runtime removes its old container. Running containers are listed with `ps --quiet` and `inspect`; when that fails, the run does not start
+  - Fails without starting when no clone of NAME exists or NAME is invalid or empty
+- Refuses to start while another running container mounts a clone the run writes to: the collected clones and the clone around the current directory, but not the `additional_mounts` clones inside `handoff_workspaces` or the root itself. Busy clones are rechecked every 0.5 s for 10 s, because a restarted agent starts before the runtime removes its old container. Running containers are listed with `ps --quiet` and their mounts with `inspect`; when `ps` fails, the run does not start, and a non-zero `inspect` still counts what it printed, because a container that stops in between makes it fail
 - Completes `--handoff` with the names it would collect, described by their projects, and `--profile` with the configured profiles
 
 ### `chelly config list`
@@ -85,7 +85,7 @@ The owner's repository must be below a ghq root (`ghq.root`, default `~/ghq`); i
 Everything that touches a clone runs on the agent side as `bash` in the chelly container, with the same image, mounts, `env_files`, and `runtime_options` as `chelly run` from `handoff_workspaces`, and:
 
 - never with `--tty`; stdin is a pipe or empty
-- without `SSH_AUTH_SOCK`, `SSH_AGENT_PID`, and `GIT_{AUTHOR,COMMITTER}_{NAME,EMAIL}`, even when `inherit_env` lists them
+- without `SSH_AUTH_SOCK`, `SSH_AGENT_PID`, `GIT_{AUTHOR,COMMITTER}_{NAME,EMAIL}`, and `CHELLY_AGENT_PROFILE`, even when `inherit_env` lists them
 - with Git ignoring the global and system configuration, and with background maintenance and the untracked cache disabled
 - refusing clone paths outside `<handoff_workspaces>/<ghq path>/<ID>`
 

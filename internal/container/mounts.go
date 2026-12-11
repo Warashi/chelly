@@ -18,6 +18,7 @@ package container
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -38,9 +39,13 @@ func MountSources(ctx context.Context, containerCmd string) ([]string, error) {
 		return nil, nil
 	}
 
+	// A container that stops between ps and inspect makes inspect exit non-zero
+	// while it still prints the others, so only a failure to start counts.
 	out, err = exec.CommandContext(ctx, containerCmd, //nolint:gosec
 		append([]string{"inspect", "--format", mountSourceFormat}, ids...)...).Output()
-	if err != nil {
+
+	var exitErr *exec.ExitError
+	if err != nil && !errors.As(err, &exitErr) {
 		return nil, fmt.Errorf("inspecting running containers: %w", err)
 	}
 
