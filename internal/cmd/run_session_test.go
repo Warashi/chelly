@@ -27,6 +27,7 @@ import (
 
 	"github.com/Warashi/chelly/internal/cmd"
 	"github.com/Warashi/chelly/internal/config"
+	"github.com/Warashi/chelly/internal/container"
 	"github.com/Warashi/chelly/internal/session"
 )
 
@@ -88,6 +89,9 @@ pre_run = [
 
 [profiles.broken]
 pre_run = [["false"]]
+
+[profiles.pull]
+run_args = ["--pull=always"]
 
 [workspaces.web]
 additional_mounts = ["/web.json:/etc/managed.json:ro"]
@@ -263,6 +267,10 @@ func TestRun_RefusesUnknownProfilesFailingHooksAndHandoffs(t *testing.T) {
 		t.Error("run --profile broken succeeded despite its failing hook")
 	}
 
+	if err := runChelly(t, "--profile", "pull"); !errors.Is(err, container.ErrPullOptionConflict) {
+		t.Errorf("run --profile pull = %v, want %v", err, container.ErrPullOptionConflict)
+	}
+
 	for _, name := range []string{"nope", ""} {
 		if err := runChelly(t, "--workspace", name); !errors.Is(err, cmd.ErrUnknownWorkspace) {
 			t.Errorf("run --workspace %q = %v, want %v", name, err, cmd.ErrUnknownWorkspace)
@@ -323,9 +331,13 @@ esac`)
 	t.Setenv("BUSY_CLONE", app+"/sub")
 	cmd.SetBusyWait(t, 0)
 
-	err := runChelly(t, argHandoff, "fix")
+	err := runChelly(t, argHandoff, "fix", "--profile", profileWeb)
 	if !errors.Is(err, session.ErrBusy) || got.called {
 		t.Fatalf("run = %v, started = %v, want %v", err, got.called, session.ErrBusy)
+	}
+
+	if _, err := os.Stat(os.Getenv(hookLogEnv)); !errors.Is(err, os.ErrNotExist) { //nolint:gosec // test-owned path
+		t.Errorf("the pre_run hook ran before the refusal: %v", err)
 	}
 
 	message := err.Error()
@@ -393,7 +405,7 @@ func TestRun_CompletesHandoffProfileAndWorkspaceNames(t *testing.T) {
 		t.Errorf("handoff completion = %q, want %q", got, want)
 	}
 
-	wantProfiles := []string{"broken", config.DefaultProfile, profileWeb, ":4"}
+	wantProfiles := []string{"broken", config.DefaultProfile, "pull", profileWeb, ":4"}
 	if got := complete(t, "--profile", ""); !slices.Equal(got, wantProfiles) {
 		t.Errorf("profile completion = %q, want every profile", got)
 	}

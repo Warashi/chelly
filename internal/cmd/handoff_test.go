@@ -253,4 +253,22 @@ pre_run = [["sh", "-c", 'printf "%s|%s" "$CHELLY_AGENT_PROFILE" "$(pwd -P)" > "$
 	if log := hookLog(t); log != config.HandoffProfile+"|"+physicalRoot {
 		t.Errorf("hook saw %q, want the handoff profile in the handoff root", log)
 	}
+
+	second := cloneOwnerRepo(t, owner, "other")
+	counter := filepath.Join(configHome, "count")
+
+	writeConfigFile(t, filepath.Join(configHome, "chelly"), `container_cmd = "`+podman+`"
+
+[profiles.handoff]
+pre_run = [["sh", "-c", 'echo x >> "$COUNTER"']]
+`)
+	t.Setenv("COUNTER", counter)
+
+	if out, err := runHandoff(t, "create", "more", "--repo", owner, "--repo", second); err != nil {
+		t.Fatalf("handoff create in two repositories: %v\n%s", err, out)
+	}
+
+	if runs, _ := os.ReadFile(counter); string(runs) != "x\n" { //nolint:gosec // test-owned path
+		t.Errorf("pre_run ran %q, want once for both repositories", runs)
+	}
 }

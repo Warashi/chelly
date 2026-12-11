@@ -151,11 +151,19 @@ var (
 func runTargets(
 	cobraCmd *cobra.Command, list []target, operation func(*handoff.Handoffs, context.Context, string) error,
 ) error {
+	// One agent serves every target, so the pre_run commands of the profile run once.
+	agent, err := newAgent(cobraCmd)
+	if err != nil {
+		return err
+	}
+
 	if len(list) == 1 {
-		handoffs, err := newHandoffs(cobraCmd, list[0].dir, true)
+		handoffs, err := newHandoffs(cobraCmd, list[0].dir, false)
 		if err != nil {
 			return err
 		}
+
+		handoffs.Agent = agent
 
 		return operation(handoffs, cobraCmd.Context(), list[0].name)
 	}
@@ -165,8 +173,10 @@ func runTargets(
 	for _, item := range list {
 		cobraCmd.Printf("== %s %s\n", item.dir, item.name)
 
-		handoffs, err := newHandoffs(cobraCmd, item.dir, true)
+		handoffs, err := newHandoffs(cobraCmd, item.dir, false)
 		if err == nil {
+			handoffs.Agent = agent
+
 			err = operation(handoffs, cobraCmd.Context(), item.name)
 		}
 
@@ -472,6 +482,17 @@ func newHandoffs(cobraCmd *cobra.Command, dir string, withAgent bool) (*handoff.
 	handoffs.Agent = agent
 
 	return handoffs, nil
+}
+
+// newAgent returns the agent of the configuration, running the pre_run
+// commands of the handoff profile.
+func newAgent(cobraCmd *cobra.Command) (containerAgent, error) {
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		return containerAgent{}, fmt.Errorf("loading config: %w", err)
+	}
+
+	return newContainerAgent(cobraCmd.Context(), cfg, cobraCmd.ErrOrStderr())
 }
 
 // ownerOnlyEnv must not reach the agent side: the owner's SSH agent would let
