@@ -79,6 +79,25 @@ Everything that touches a clone runs on the agent side as `bash` in the chelly c
 - with Git ignoring the global and system configuration, and with background maintenance and the untracked cache disabled
 - refusing clone paths outside `<handoff_workspaces>/<ghq path>/<ID>`
 
+#### Working on several handoffs
+
+`fetch`, `update`, and `remove` take several NAMEs, and `create`, `fetch`, `update`, and `remove` take `--repo DIR` (repeatable) to work in those repositories instead of the current one. With `--every-repo`, `fetch`, `update`, and `remove` work in every repository that has a clone of one of the NAMEs, as found by `list --all`. With more than one target, each is preceded by a `== DIR NAME` line, a failure is reported and the rest still run, and the command fails if any target failed.
+
+#### `chelly handoff list [--all] [--json]`
+
+List the handoffs of the current repository: those recorded as remotes and those with a clone under `<handoff_workspaces>/<ghq path>`. With `--all`, list every clone under `handoff_workspaces` instead, finding each owner repository below the ghq roots. All clones are inspected in a single agent run. Each entry has a state:
+
+| State       | Meaning                                                  |
+|-------------|----------------------------------------------------------|
+| `idle`      | the clone's HEAD is the base                             |
+| `unfetched` | the clone's HEAD is not in the owner's repository        |
+| `fetched`   | the clone's HEAD is in the owner's repository            |
+| `dirty`     | the clone has uncommitted changes                        |
+| `missing`   | recorded, but the clone is gone (not shown by `--all`)   |
+| `orphan`    | a clone without a record or without an owner repository |
+
+The default output is a table; `--json` prints an array of objects with `repo`, `owner`, `name`, `id`, `clone`, `state`, `head`, `branch`, `dirty`, `base`, and `recordedBranch`, sorted by repository and ID for `--all`.
+
 #### `chelly handoff create [NAME [COMMIT]]`
 
 Clone HEAD into a new clone on the current branch (or on a branch named after the ID when HEAD is detached) and record the remote. Initialized submodules are sent at their gitlinks; uninitialized ones are skipped with a warning. With COMMIT, clone that commit without moving HEAD and without sending submodules. Prints the clone path. Fails when the remote exists, when `handoff_workspaces` is not a directory, or outside a ghq root.

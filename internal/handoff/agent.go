@@ -21,6 +21,7 @@ import (
 	"embed"
 	"fmt"
 	"io"
+	"strings"
 )
 
 //go:embed scripts/*.sh
@@ -34,25 +35,35 @@ type Agent interface {
 	Run(ctx context.Context, script string, args []string, stdin io.Reader, stdout io.Writer) error
 }
 
-// runScript runs the named script behind the shared prelude, which receives
-// the workspace root and the clone path before the script's own arguments.
+// runScript runs the named script for one clone, behind the Git isolation
+// and the guard that keeps the clone path inside the workspace root.
 func (h *Handoffs) runScript(
 	ctx context.Context, name, workspace string, args []string, stdin io.Reader, stdout io.Writer,
 ) error {
-	prelude, err := scripts.ReadFile("scripts/prelude.sh")
+	script, err := composeScript("git-env", "guard", name)
 	if err != nil {
-		return fmt.Errorf("reading prelude: %w", err)
-	}
-
-	body, err := scripts.ReadFile("scripts/" + name + ".sh")
-	if err != nil {
-		return fmt.Errorf("reading %s script: %w", name, err)
+		return err
 	}
 
 	scriptArgs := append([]string{h.Root, workspace}, args...)
-	if err := h.Agent.Run(ctx, string(prelude)+string(body), scriptArgs, stdin, stdout); err != nil {
+	if err := h.Agent.Run(ctx, script, scriptArgs, stdin, stdout); err != nil {
 		return fmt.Errorf("agent %s in %s: %w", name, workspace, err)
 	}
 
 	return nil
+}
+
+func composeScript(names ...string) (string, error) {
+	var script strings.Builder
+
+	for _, name := range names {
+		part, err := scripts.ReadFile("scripts/" + name + ".sh")
+		if err != nil {
+			return "", fmt.Errorf("reading %s script: %w", name, err)
+		}
+
+		script.Write(part)
+	}
+
+	return script.String(), nil
 }

@@ -19,6 +19,7 @@ package cmd_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"os/exec"
@@ -27,10 +28,16 @@ import (
 	"testing"
 
 	"github.com/Warashi/chelly/internal/cmd"
+	"github.com/Warashi/chelly/internal/handoff"
 )
 
 // execAfterImage is a fake runtime body: it reports the image as present and
 // runs the command after the image name on the host.
+const (
+	ownerName  = "Owner"
+	ownerEmail = "owner@example.invalid"
+)
+
 const execAfterImage = `case "$1" in image) echo abc123; exit 0;; esac
 while [ "$1" != "chelly:latest" ]; do shift; done
 shift
@@ -63,6 +70,98 @@ func newHandoffRepo(t *testing.T) (string, string) {
 	return root, owner
 }
 
+func setHandoffEnv(t *testing.T) {
+	t.Helper()
+
+	podman, _ := fakePodman(t, execAfterImage)
+	configHome := t.TempDir()
+	writeConfigFile(t, filepath.Join(configHome, "chelly"), `container_cmd = "`+podman+`"`)
+
+	for name, value := range map[string]string{
+		"XDG_CONFIG_HOME":     configHome,
+		"GIT_CONFIG_GLOBAL":   os.DevNull,
+		"GIT_CONFIG_NOSYSTEM": "1",
+		"GIT_AUTHOR_NAME":     ownerName,
+		"GIT_AUTHOR_EMAIL":    ownerEmail,
+		"GIT_COMMITTER_NAME":  ownerName,
+		"GIT_COMMITTER_EMAIL": ownerEmail,
+	} {
+		t.Setenv(name, value)
+	}
+}
+
+func runHandoff(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+
+	var stdout bytes.Buffer
+
+	rootCmd := cmd.NewRootCommand()
+	rootCmd.SetOut(&stdout)
+	rootCmd.SetErr(io.Discard)
+	rootCmd.SetArgs(append([]string{"handoff"}, args...))
+
+	err := rootCmd.Execute()
+
+	return stdout.String(), err
+}
+
+// cloneOwnerRepo clones an owner repository next to it under the same ghq root.
+func cloneOwnerRepo(t *testing.T, first, name string) string {
+	t.Helper()
+
+	second := filepath.Join(filepath.Dir(first), name)
+	ghqRoot := filepath.Dir(filepath.Dir(filepath.Dir(first)))
+
+	for _, args := range [][]string{
+		{"clone", "-q", first, second},
+		{"-C", second, "config", "ghq.root", ghqRoot},
+	} {
+		//nolint:gosec // test helper running git on test-owned repositories
+		if out, err := exec.CommandContext(context.Background(), "git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	return second
+}
+
+func TestHandoff_SameNameAcrossRepositories(t *testing.T) {
+	setHandoffEnv(t)
+
+	root, first := newHandoffRepo(t)
+	second := cloneOwnerRepo(t, first, "other")
+
+	t.Setenv("CHELLY_HANDOFF_WORKSPACES", root)
+	t.Chdir(first)
+
+	if out, err := runHandoff(t, "create", "topic", "--repo", first, "--repo", second); err != nil {
+		t.Fatalf("create: %v\n%s", err, out)
+	}
+
+	out, err := runHandoff(t, "list", "--all", "--json")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+
+	var entries []handoff.Entry
+	if err := json.Unmarshal([]byte(out), &entries); err != nil {
+		t.Fatalf("list output %q: %v", out, err)
+	}
+
+	if len(entries) != 2 || entries[0].State != handoff.StateIdle ||
+		entries[0].Repo != "example.com/o/other" || entries[1].Repo != "example.com/o/repo" {
+		t.Errorf("entries = %+v, want idle topic clones of both repositories", entries)
+	}
+
+	if out, err := runHandoff(t, "remove", "topic", "--every-repo"); err != nil {
+		t.Fatalf("remove: %v\n%s", err, out)
+	}
+
+	if out, _ := runHandoff(t, "list", "--all", "--json"); strings.TrimSpace(out) != "[]" {
+		t.Errorf("list after remove = %q, want []", out)
+	}
+}
+
 func TestHandoffCreate_RunsTheAgentInTheWorkspaceRootWithoutOwnerSecrets(t *testing.T) {
 	podman, logFile := fakePodman(t, execAfterImage)
 	configHome := t.TempDir()
@@ -74,10 +173,10 @@ func TestHandoffCreate_RunsTheAgentInTheWorkspaceRootWithoutOwnerSecrets(t *test
 		"SSH_AUTH_SOCK":       "/owner/agent.sock",
 		"GIT_CONFIG_GLOBAL":   os.DevNull,
 		"GIT_CONFIG_NOSYSTEM": "1",
-		"GIT_AUTHOR_NAME":     "Owner",
-		"GIT_AUTHOR_EMAIL":    "owner@example.invalid",
-		"GIT_COMMITTER_NAME":  "Owner",
-		"GIT_COMMITTER_EMAIL": "owner@example.invalid",
+		"GIT_AUTHOR_NAME":     ownerName,
+		"GIT_AUTHOR_EMAIL":    ownerEmail,
+		"GIT_COMMITTER_NAME":  ownerName,
+		"GIT_COMMITTER_EMAIL": ownerEmail,
 	} {
 		t.Setenv(name, value)
 	}

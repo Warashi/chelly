@@ -413,3 +413,73 @@ func TestWherePrintsTheProjectDirectory(t *testing.T) {
 		t.Errorf("Where = %q, want %q", got, want)
 	}
 }
+
+// listFixture creates handoffs in every state below one repository.
+func listFixture(t *testing.T) *env {
+	t.Helper()
+
+	testEnv := newEnv(t)
+	ctx := context.Background()
+
+	for _, name := range []string{"fetched", "idle", "unfetched", "gone"} {
+		if err := testEnv.handoffs().Create(ctx, name, ""); err != nil {
+			t.Fatalf("Create %s: %v", name, err)
+		}
+	}
+
+	// Distinct contents keep the two agent commits from sharing an ID.
+	project := filepath.Join(testEnv.root, "example.com", "o", "repo")
+	testEnv.commit(filepath.Join(project, "fetched"), map[string]string{agentFile: "fetched\n"})
+	testEnv.commit(filepath.Join(project, "unfetched"), map[string]string{agentFile: "unfetched\n"})
+
+	if err := testEnv.handoffs().Fetch(ctx, "fetched"); err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+
+	if err := os.RemoveAll(filepath.Join(project, "gone")); err != nil {
+		t.Fatal(err)
+	}
+
+	testEnv.git(testEnv.root, "init", "-q", filepath.Join(project, "stray"))
+
+	return testEnv
+}
+
+func TestListReportsTheStateOfEachHandoff(t *testing.T) {
+	t.Parallel()
+
+	testEnv := listFixture(t)
+
+	entries, err := testEnv.handoffs().List(context.Background(), false)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+
+	got := map[string]handoff.State{}
+	for _, entry := range entries {
+		got[entry.Name] = entry.State
+	}
+
+	want := map[string]handoff.State{
+		"fetched": handoff.StateFetched, "idle": handoff.StateIdle, "unfetched": handoff.StateUnfetched,
+		"gone": handoff.StateMissing, "stray": handoff.StateOrphan,
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("states = %v, want %v", got, want)
+	}
+}
+
+func TestListAllFindsClonesAndTheirOwners(t *testing.T) {
+	t.Parallel()
+
+	testEnv := listFixture(t)
+
+	all, err := testEnv.handoffs().List(context.Background(), true)
+	if err != nil {
+		t.Fatalf("List all: %v", err)
+	}
+
+	if len(all) != 4 || all[0].Repo != "example.com/o/repo" || all[0].Owner != testEnv.owner {
+		t.Errorf("List all = %+v, want the 4 clones with their owner", all)
+	}
+}

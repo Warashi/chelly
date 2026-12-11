@@ -18,12 +18,15 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
+	"text/tabwriter"
 
 	"github.com/Warashi/chelly/internal/config"
 	"github.com/Warashi/chelly/internal/container"
@@ -43,6 +46,7 @@ func newHandoffCommand() *cobra.Command {
 		newHandoffUpdateCommand(),
 		newHandoffSendCommand(),
 		newHandoffRemoveCommand(),
+		newHandoffListCommand(),
 		newHandoffWhereCommand(),
 		newHandoffIDCommand(),
 		newHandoffNameCommand(),
@@ -51,57 +55,207 @@ func newHandoffCommand() *cobra.Command {
 	return handoffCmd
 }
 
+// targets selects the repositories a handoff command works on: the current
+// directory, every --repo, or with --every-repo each repository that has a
+// clone of one of the names.
+type targets struct {
+	repos []string
+	every bool
+}
+
+func (t *targets) register(cobraCmd *cobra.Command, every bool) {
+	cobraCmd.Flags().StringArrayVar(&t.repos, "repo", nil, "work in this repository instead (repeatable)")
+
+	if every {
+		cobraCmd.Flags().BoolVar(&t.every, "every-repo", false,
+			"work in every repository that has a clone of the name")
+		cobraCmd.MarkFlagsMutuallyExclusive("repo", "every-repo")
+	}
+}
+
+type target struct {
+	dir  string
+	name string
+}
+
+// resolve pairs repositories with names; an empty name means the default
+// of the repository (its checked out branch).
+func (t *targets) resolve(cobraCmd *cobra.Command, names []string) ([]target, error) {
+	if len(names) == 0 {
+		names = []string{""}
+	}
+
+	if t.every {
+		return everyRepo(cobraCmd, names)
+	}
+
+	dirs := t.repos
+	if len(dirs) == 0 {
+		currentDir, err := os.Getwd()
+		if err != nil {
+			return nil, fmt.Errorf("getting working directory: %w", err)
+		}
+
+		dirs = []string{currentDir}
+	}
+
+	var result []target
+
+	for _, dir := range dirs {
+		for _, name := range names {
+			result = append(result, target{dir: dir, name: name})
+		}
+	}
+
+	return result, nil
+}
+
+func everyRepo(cobraCmd *cobra.Command, names []string) ([]target, error) {
+	if slices.Contains(names, "") {
+		return nil, errEveryRepoNeedsName
+	}
+
+	handoffs, err := newHandoffs(cobraCmd, "", true)
+	if err != nil {
+		return nil, err
+	}
+
+	entries, err := handoffs.List(cobraCmd.Context(), true)
+	if err != nil {
+		return nil, fmt.Errorf("listing clones: %w", err)
+	}
+
+	var result []target
+
+	for _, entry := range entries {
+		if entry.Owner != "" && slices.Contains(names, entry.Name) {
+			result = append(result, target{dir: entry.Owner, name: entry.Name})
+		}
+	}
+
+	if len(result) == 0 {
+		return nil, fmt.Errorf("%w: %s", errNoClone, strings.Join(names, ", "))
+	}
+
+	return result, nil
+}
+
+var (
+	errEveryRepoNeedsName = errors.New("--every-repo needs NAME")
+	errNoClone            = errors.New("no repository has a clone named")
+	errSomeFailed         = errors.New("some handoffs failed")
+)
+
+// runTargets runs op for each target, going on after a failure so that one
+// broken clone does not block the rest, and fails if any of them failed.
+func runTargets(
+	cobraCmd *cobra.Command, list []target, operation func(*handoff.Handoffs, context.Context, string) error,
+) error {
+	if len(list) == 1 {
+		handoffs, err := newHandoffs(cobraCmd, list[0].dir, true)
+		if err != nil {
+			return err
+		}
+
+		return operation(handoffs, cobraCmd.Context(), list[0].name)
+	}
+
+	failed := 0
+
+	for _, item := range list {
+		cobraCmd.Printf("== %s %s\n", item.dir, item.name)
+
+		handoffs, err := newHandoffs(cobraCmd, item.dir, true)
+		if err == nil {
+			err = operation(handoffs, cobraCmd.Context(), item.name)
+		}
+
+		if err != nil {
+			failed++
+
+			cobraCmd.PrintErrf("chelly: %s %s: %v\n", item.dir, item.name, err)
+		}
+	}
+
+	if failed > 0 {
+		return fmt.Errorf("%w: %d of %d", errSomeFailed, failed, len(list))
+	}
+
+	return nil
+}
+
 func newHandoffCreateCommand() *cobra.Command {
-	return &cobra.Command{
+	var selected targets
+
+	createCmd := &cobra.Command{
 		Use:          "create [NAME [COMMIT]]",
 		Short:        "Clone HEAD, or COMMIT without moving HEAD, into a new agent workspace",
 		Args:         cobra.MaximumNArgs(2), //nolint:mnd // NAME and COMMIT
 		SilenceUsage: true,
 		RunE: func(cobraCmd *cobra.Command, args []string) error {
-			handoffs, err := newHandoffs(cobraCmd, true)
+			list, err := selected.resolve(cobraCmd, args[:min(len(args), 1)])
 			if err != nil {
 				return err
 			}
 
-			args = append(args, "", "")
+			commit := ""
+			if len(args) == 2 { //nolint:mnd // NAME and COMMIT
+				commit = args[1]
+			}
 
-			return handoffs.Create(cobraCmd.Context(), args[0], args[1])
+			return runTargets(cobraCmd, list, func(h *handoff.Handoffs, ctx context.Context, name string) error {
+				return h.Create(ctx, name, commit)
+			})
 		},
 	}
+
+	selected.register(createCmd, false)
+
+	return createCmd
 }
 
 func newHandoffFetchCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:          "fetch [NAME]",
+	var selected targets
+
+	fetchCmd := &cobra.Command{
+		Use:          "fetch [NAME...]",
 		Short:        "Collect the agent's commits and check the paths they add",
-		Args:         cobra.MaximumNArgs(1),
 		SilenceUsage: true,
 		RunE: func(cobraCmd *cobra.Command, args []string) error {
-			handoffs, err := newHandoffs(cobraCmd, true)
+			list, err := selected.resolve(cobraCmd, args)
 			if err != nil {
 				return err
 			}
 
-			return handoffs.Fetch(cobraCmd.Context(), firstArg(args))
+			return runTargets(cobraCmd, list, (*handoff.Handoffs).Fetch)
 		},
 	}
+
+	selected.register(fetchCmd, true)
+
+	return fetchCmd
 }
 
 func newHandoffUpdateCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:          "update [NAME]",
+	var selected targets
+
+	updateCmd := &cobra.Command{
+		Use:          "update [NAME...]",
 		Short:        "Reset the agent workspace to the tip of your branch",
-		Args:         cobra.MaximumNArgs(1),
 		SilenceUsage: true,
 		RunE: func(cobraCmd *cobra.Command, args []string) error {
-			handoffs, err := newHandoffs(cobraCmd, true)
+			list, err := selected.resolve(cobraCmd, args)
 			if err != nil {
 				return err
 			}
 
-			return handoffs.Update(cobraCmd.Context(), firstArg(args))
+			return runTargets(cobraCmd, list, (*handoff.Handoffs).Update)
 		},
 	}
+
+	selected.register(updateCmd, true)
+
+	return updateCmd
 }
 
 func newHandoffSendCommand() *cobra.Command {
@@ -110,7 +264,7 @@ func newHandoffSendCommand() *cobra.Command {
 		Short:        "Deliver your branches to upstream/<branch> in the agent workspace",
 		SilenceUsage: true,
 		RunE: func(cobraCmd *cobra.Command, args []string) error {
-			handoffs, err := newHandoffs(cobraCmd, true)
+			handoffs, err := newHandoffs(cobraCmd, "", true)
 			if err != nil {
 				return err
 			}
@@ -126,26 +280,97 @@ func newHandoffSendCommand() *cobra.Command {
 }
 
 func newHandoffRemoveCommand() *cobra.Command {
-	var force bool
+	var (
+		force    bool
+		selected targets
+	)
 
 	removeCmd := &cobra.Command{
-		Use:          "remove [NAME]",
-		Short:        "Delete the agent workspace and its remote",
-		Args:         cobra.MaximumNArgs(1),
+		Use:          "remove [NAME...]",
+		Short:        "Delete agent workspaces and their remotes",
 		SilenceUsage: true,
 		RunE: func(cobraCmd *cobra.Command, args []string) error {
-			handoffs, err := newHandoffs(cobraCmd, true)
+			list, err := selected.resolve(cobraCmd, args)
 			if err != nil {
 				return err
 			}
 
-			return handoffs.Remove(cobraCmd.Context(), firstArg(args), force)
+			return runTargets(cobraCmd, list, func(h *handoff.Handoffs, ctx context.Context, name string) error {
+				return h.Remove(ctx, name, force)
+			})
 		},
 	}
 
 	removeCmd.Flags().BoolVar(&force, "force", false, "discard uncollected commits and uncommitted changes")
+	selected.register(removeCmd, true)
 
 	return removeCmd
+}
+
+func newHandoffListCommand() *cobra.Command {
+	var all, asJSON bool
+
+	listCmd := &cobra.Command{
+		Use:          "list",
+		Short:        "List handoffs with their state",
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE: func(cobraCmd *cobra.Command, _ []string) error {
+			handoffs, err := newHandoffs(cobraCmd, "", true)
+			if err != nil {
+				return err
+			}
+
+			entries, err := handoffs.List(cobraCmd.Context(), all)
+			if err != nil {
+				return fmt.Errorf("listing handoffs: %w", err)
+			}
+
+			if asJSON {
+				return printJSON(cobraCmd.OutOrStdout(), entries)
+			}
+
+			return printEntries(cobraCmd.OutOrStdout(), entries)
+		},
+	}
+
+	listCmd.Flags().BoolVar(&all, "all", false, "list the clones of every repository under the workspace root")
+	listCmd.Flags().BoolVar(&asJSON, "json", false, "print a JSON array")
+
+	return listCmd
+}
+
+func printJSON(out io.Writer, entries []handoff.Entry) error {
+	if entries == nil {
+		entries = []handoff.Entry{}
+	}
+
+	encoder := json.NewEncoder(out)
+	encoder.SetIndent("", "  ")
+
+	if err := encoder.Encode(entries); err != nil {
+		return fmt.Errorf("writing JSON: %w", err)
+	}
+
+	return nil
+}
+
+const shortHead = 12
+
+func printEntries(out io.Writer, entries []handoff.Entry) error {
+	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0) //nolint:mnd // column padding
+	_, _ = fmt.Fprintln(table, "REPO\tNAME\tSTATE\tHEAD\tBRANCH")
+
+	for _, entry := range entries {
+		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n",
+			entry.Repo, entry.Name, entry.State, entry.Head[:min(len(entry.Head), shortHead)], entry.Branch)
+	}
+
+	if err := table.Flush(); err != nil {
+		return fmt.Errorf("writing table: %w", err)
+	}
+
+	return nil
 }
 
 func newHandoffWhereCommand() *cobra.Command {
@@ -155,7 +380,7 @@ func newHandoffWhereCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cobraCmd *cobra.Command, _ []string) error {
-			handoffs, err := newHandoffs(cobraCmd, false)
+			handoffs, err := newHandoffs(cobraCmd, "", false)
 			if err != nil {
 				return err
 			}
@@ -211,23 +436,25 @@ func firstArg(args []string) string {
 	return args[0]
 }
 
-// newHandoffs prepares handoff operations for the repository in the current
-// directory. withAgent also checks the image and run configuration, which
+// newHandoffs prepares handoff operations for the repository in dir, or in
+// the current directory when dir is empty. withAgent also checks the image and run configuration, which
 // operations that only read the owner's repository do not need.
-func newHandoffs(cobraCmd *cobra.Command, withAgent bool) (*handoff.Handoffs, error) {
+func newHandoffs(cobraCmd *cobra.Command, dir string, withAgent bool) (*handoff.Handoffs, error) {
 	cfg, err := config.LoadConfig()
 	if err != nil {
 		return nil, fmt.Errorf("loading config: %w", err)
 	}
 
-	currentDir, err := os.Getwd()
-	if err != nil {
-		return nil, fmt.Errorf("getting working directory: %w", err)
+	if dir == "" {
+		dir, err = os.Getwd()
+		if err != nil {
+			return nil, fmt.Errorf("getting working directory: %w", err)
+		}
 	}
 
 	handoffs := &handoff.Handoffs{
 		Root:  cfg.HandoffRoot,
-		Dir:   currentDir,
+		Dir:   dir,
 		Agent: nil,
 		Out:   cobraCmd.OutOrStdout(),
 		Err:   cobraCmd.ErrOrStderr(),
