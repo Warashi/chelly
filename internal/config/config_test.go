@@ -150,7 +150,6 @@ func TestGetConfigValue(t *testing.T) {
 		{"handoff_root", testHandoffRoot},
 		{"handoff_ghq_root", ""},
 		{"handoff_session_directory", ""},
-		{"profiles", ""},
 	}
 
 	for _, testCase := range cases {
@@ -753,7 +752,12 @@ func TestLoadConfigFrom_ProfilesAndWorkspaces(t *testing.T) {
 
 	dir := t.TempDir()
 	writeConfigFile(t, dir, `
-profiles = ["daily", "web"]
+[profiles.default]
+run_args = ["--network=daily"]
+
+[profiles.web]
+run_args = ["--network=web"]
+pre_run = [["egress-setup"], ["prepare", "--quiet"]]
 
 [workspaces.web]
 additional_mounts = ["/web.json:/etc/managed.json:ro"]
@@ -766,7 +770,13 @@ additional_mounts = ["/web.json:/etc/managed.json:ro"]
 		t.Fatalf("LoadConfigFrom: %v", err)
 	}
 
-	assertStringSlice(t, "Profiles", cfg.Profiles, []string{"daily", "web"})
+	assertStringSlice(t, "default", cfg.Profiles[config.DefaultProfile].RunArgs, []string{"--network=daily"})
+
+	web := cfg.Profiles["web"]
+	if len(web.PreRun) != 2 || !slices.Equal(web.PreRun[1], []string{"prepare", "--quiet"}) {
+		t.Errorf("web pre_run: got %v", web.PreRun)
+	}
+
 	assertStringSlice(t, "web", cfg.Workspaces["web"].AdditionalMounts, []string{"/web.json:/etc/managed.json:ro"})
 
 	if quiet, ok := cfg.Workspaces["quiet"]; !ok || len(quiet.AdditionalMounts) != 0 {

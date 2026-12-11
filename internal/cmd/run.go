@@ -37,19 +37,12 @@ const (
 	flagWorkspace = "workspace"
 	flagSession   = "session-name"
 
-	// agentProfileEnv names the selected profile for the container runtime, so a
-	// runtime wrapper can pick, e.g., the network of the profile.
-	agentProfileEnv = "CHELLY_AGENT_PROFILE"
-
 	// sessionNameEnv carries the session name into the container, where, e.g.,
 	// the entrypoint can hand it to the agent.
 	sessionNameEnv = "CHELLY_SESSION_NAME"
 
 	busyInterval = 500 * time.Millisecond
 )
-
-// ErrUnknownProfile is returned when --profile names a profile the configuration lacks.
-var ErrUnknownProfile = errors.New("unknown profile")
 
 // ErrEmptySessionName is returned when --session-name is empty.
 var ErrEmptySessionName = errors.New("empty session name")
@@ -87,7 +80,8 @@ func newRunCommand() *cobra.Command {
 		Long: `Run a command inside the chelly container, mounting the current directory.
 
 --handoff NAME also mounts every agent clone of the handoff NAME at its ghq path.
---profile NAME passes the profile NAME to the runtime as CHELLY_AGENT_PROFILE.
+--profile NAME adds the runtime arguments of the configured profile NAME and runs
+its pre_run commands first; without it, the profile "default" applies.
 --workspace NAME adds the mounts of the configured workspace NAME.
 The session name is passed as CHELLY_SESSION_NAME.`,
 		SilenceUsage: true,
@@ -104,7 +98,7 @@ The session name is passed as CHELLY_SESSION_NAME.`,
 	// Flags end at the first argument, so the container command keeps its own flags.
 	runCmd.Flags().SetInterspersed(false)
 	runCmd.Flags().StringVar(&opts.handoff, flagHandoff, "", "mount every agent clone of the handoff `NAME`")
-	runCmd.Flags().StringVar(&opts.profile, flagProfile, "", "pass the profile `NAME` to the runtime")
+	runCmd.Flags().StringVar(&opts.profile, flagProfile, "", "use the profile `NAME` instead of default")
 	runCmd.Flags().StringVar(&opts.workspace, flagWorkspace, "", "add the mounts of the workspace `NAME`")
 	runCmd.Flags().StringVar(&opts.session, flagSession, "", "name the session `NAME` instead of after where it runs")
 
@@ -121,7 +115,7 @@ func run(ctx context.Context, opts runOptions, args []string, stderr io.Writer) 
 		return err
 	}
 
-	extraArgs, err := validateRunConfig(cfg)
+	profileName, profile, extraArgs, err := runtimeArgs(cfg, opts)
 	if err != nil {
 		return err
 	}
@@ -135,18 +129,18 @@ func run(ctx context.Context, opts runOptions, args []string, stderr io.Writer) 
 		return fmt.Errorf("getting working directory: %w", err)
 	}
 
-	sessionMounts, err := startSession(ctx, &cfg, opts, currentDir, stderr)
+	mounts, err := startSession(ctx, &cfg, opts, currentDir, stderr)
 	if err != nil {
 		return err
 	}
 
-	envFiles, skipped, err := config.ResolveEnvFiles(cfg.EnvFiles, currentDir)
-	if err != nil {
-		return fmt.Errorf("resolving env_files: %w", err)
+	if err := runHooks(ctx, profile.PreRun, currentDir, profileName, mounts, stderr); err != nil {
+		return err
 	}
 
-	for _, entry := range skipped {
-		_, _ = fmt.Fprintf(stderr, "chelly: warning: env file %q not found, skipping\n", entry)
+	envFiles, err := resolveEnvFiles(cfg, currentDir, stderr)
+	if err != nil {
+		return err
 	}
 
 	autoMounts := []string{}
@@ -159,13 +153,47 @@ func run(ctx context.Context, opts runOptions, args []string, stderr io.Writer) 
 		ContainerCmd:     cfg.ContainerCmd,
 		Workdir:          cfg.Workdir,
 		Init:             cfg.Init,
-		AdditionalMounts: append(cfg.AdditionalMounts, sessionMounts...),
+		AdditionalMounts: mounts,
 		InheritEnv:       cfg.InheritEnv,
 		EnvFiles:         envFiles,
 		ExtraArgs:        extraArgs,
 	}, currentDir, tty, args, autoMounts...)
 
 	return execContainer(cfg.ContainerCmd, containerArgs)
+}
+
+// runtimeArgs returns --profile, or the default profile when it is not given,
+// and the runtime arguments of the run followed by those of the profile.
+func runtimeArgs(cfg config.Config, opts runOptions) (string, config.Profile, []string, error) {
+	name := config.DefaultProfile
+	if opts.profileSet {
+		name = opts.profile
+	}
+
+	profile, err := profileOf(cfg, name, opts.profileSet)
+	if err != nil {
+		return name, profile, nil, err
+	}
+
+	extraArgs, err := validateRunConfig(cfg)
+	if err != nil {
+		return name, profile, nil, err
+	}
+
+	return name, profile, append(extraArgs, profile.RunArgs...), nil
+}
+
+func resolveEnvFiles(cfg config.Config, dir string, stderr io.Writer) ([]string, error) {
+	envFiles, skipped, err := config.ResolveEnvFiles(cfg.EnvFiles, dir)
+	if err != nil {
+		return nil, fmt.Errorf("resolving env_files: %w", err)
+	}
+
+	for _, entry := range skipped {
+		_, _ = fmt.Fprintf(stderr, "chelly: warning: env file %q not found, skipping\n", entry)
+	}
+
+	return envFiles, nil
 }
 
 // loadRunConfig loads the configuration a run sees: --handoff starts in the
@@ -196,33 +224,7 @@ func loadRunConfig(opts runOptions) (config.Config, error) {
 		cfg.AdditionalMounts = append(slices.Clone(cfg.AdditionalMounts), workspace.AdditionalMounts...)
 	}
 
-	return cfg, selectProfile(cfg, opts)
-}
-
-// selectProfile sets the profile for the runtime, and removes an inherited one
-// so that a run without --profile gets the runtime's default.
-func selectProfile(cfg config.Config, opts runOptions) error {
-	if !opts.profileSet {
-		return unsetenv(agentProfileEnv)
-	}
-
-	if !slices.Contains(cfg.Profiles, opts.profile) {
-		return fmt.Errorf("%w '%s'", ErrUnknownProfile, opts.profile)
-	}
-
-	if err := os.Setenv(agentProfileEnv, opts.profile); err != nil {
-		return fmt.Errorf("setting %s: %w", agentProfileEnv, err)
-	}
-
-	return nil
-}
-
-func unsetenv(name string) error {
-	if err := os.Unsetenv(name); err != nil {
-		return fmt.Errorf("unsetting %s: %w", name, err)
-	}
-
-	return nil
+	return cfg, nil
 }
 
 // validateRunConfig checks the run-related configuration and returns the extra

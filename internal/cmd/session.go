@@ -31,7 +31,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// startSession returns the mounts of --handoff and sets the session name.
+// startSession returns the additional mounts with those of --handoff after
+// them, and sets the session name.
 func startSession(
 	ctx context.Context, cfg *config.Config, opts runOptions, currentDir string, stderr io.Writer,
 ) ([]string, error) {
@@ -40,7 +41,11 @@ func startSession(
 		return nil, err
 	}
 
-	return mounts, nameSession(cfg, opts, len(mounts) > 0, currentDir)
+	if err := nameSession(cfg, opts, len(mounts) > 0, currentDir); err != nil {
+		return nil, err
+	}
+
+	return append(slices.Clone(cfg.AdditionalMounts), mounts...), nil
 }
 
 // handoffSession returns the mounts of the handoff name and waits until no
@@ -129,15 +134,6 @@ func completeHandoff(_ *cobra.Command, _ []string, toComplete string) ([]string,
 	}
 
 	return names, cobra.ShellCompDirectiveNoFileComp
-}
-
-func completeProfile(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	cfg, err := config.LoadConfig()
-	if err != nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	return withPrefix(cfg.Profiles, toComplete), cobra.ShellCompDirectiveNoFileComp
 }
 
 func completeWorkspace(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {

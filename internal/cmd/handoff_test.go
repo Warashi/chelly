@@ -28,6 +28,7 @@ import (
 	"testing"
 
 	"github.com/Warashi/chelly/internal/cmd"
+	"github.com/Warashi/chelly/internal/config"
 	"github.com/Warashi/chelly/internal/handoff"
 )
 
@@ -163,8 +164,7 @@ func TestHandoff_SameNameAcrossRepositories(t *testing.T) {
 }
 
 func TestHandoffCreate_RunsTheAgentInTheHandoffRootWithoutOwnerSecrets(t *testing.T) {
-	podman, logFile := fakePodman(t, `[ "$1" != run ] || [ -z "${CHELLY_AGENT_PROFILE:-}" ] || exit 99
-`+execAfterImage)
+	podman, logFile := fakePodman(t, execAfterImage)
 	configHome := t.TempDir()
 	writeConfigFile(t, filepath.Join(configHome, "chelly"), `container_cmd = "`+podman+`"`)
 
@@ -172,7 +172,6 @@ func TestHandoffCreate_RunsTheAgentInTheHandoffRootWithoutOwnerSecrets(t *testin
 		"XDG_CONFIG_HOME":     configHome,
 		"CHELLY_INHERIT_ENV":  "SSH_AUTH_SOCK,TERM",
 		"SSH_AUTH_SOCK":       "/owner/agent.sock",
-		profileEnv:            profileWeb,
 		"GIT_CONFIG_GLOBAL":   os.DevNull,
 		"GIT_CONFIG_NOSYSTEM": "1",
 		"GIT_AUTHOR_NAME":     ownerName,
@@ -214,5 +213,44 @@ func TestHandoffCreate_RunsTheAgentInTheHandoffRootWithoutOwnerSecrets(t *testin
 		if strings.Contains(calls, unwanted) {
 			t.Errorf("calls contain %q:\n%s", unwanted, calls)
 		}
+	}
+}
+
+func TestHandoffCreate_UsesTheHandoffProfile(t *testing.T) {
+	podman, logFile := fakePodman(t, execAfterImage)
+	configHome := t.TempDir()
+	writeConfigFile(t, filepath.Join(configHome, "chelly"), `container_cmd = "`+podman+`"
+
+[profiles.default]
+run_args = ["--network=default"]
+
+[profiles.handoff]
+run_args = ["--network=none"]
+pre_run = [["sh", "-c", 'printf "%s|%s" "$CHELLY_AGENT_PROFILE" "$(pwd -P)" > "$HOOK_LOG"']]
+`)
+	setHandoffEnv(t)
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+	t.Setenv(hookLogEnv, filepath.Join(configHome, "hook.log"))
+
+	root, owner := newHandoffRepo(t)
+	t.Setenv("CHELLY_HANDOFF_ROOT", root)
+	t.Chdir(owner)
+
+	if out, err := runHandoff(t, "create", "topic"); err != nil {
+		t.Fatalf("handoff create: %v\n%s", err, out)
+	}
+
+	calls := readCalls(t, logFile)
+	if !strings.Contains(calls, "--network=none") || strings.Contains(calls, "--network=default") {
+		t.Errorf("calls do not use only the handoff profile:\n%s", calls)
+	}
+
+	physicalRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if log := hookLog(t); log != config.HandoffProfile+"|"+physicalRoot {
+		t.Errorf("hook saw %q, want the handoff profile in the handoff root", log)
 	}
 }

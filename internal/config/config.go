@@ -103,8 +103,21 @@ type Config struct {
 	HandoffRoot      string               `toml:"handoff_root"`
 	HandoffGhqRoot   string               `toml:"handoff_ghq_root"`
 	HandoffSession   string               `toml:"handoff_session_directory"`
-	Profiles         []string             `toml:"profiles"`
+	Profiles         map[string]Profile   `toml:"profiles"`
 	Workspaces       map[string]Workspace `toml:"workspaces"`
+}
+
+// DefaultProfile is the profile a run uses without --profile.
+const DefaultProfile = "default"
+
+// HandoffProfile is the profile of the containers chelly handoff starts.
+const HandoffProfile = "handoff"
+
+// Profile holds the runtime arguments and the commands to run before the
+// container starts, selected by `run --profile`.
+type Profile struct {
+	RunArgs []string   `mapstructure:"run_args" toml:"run_args"`
+	PreRun  [][]string `mapstructure:"pre_run"  toml:"pre_run"`
 }
 
 // Workspace holds the settings `run --workspace` adds to a run.
@@ -125,7 +138,6 @@ var validConfigKeys = []string{
 	keyHandoffRoot,
 	keyHandoffGhqRoot,
 	keyHandoffSession,
-	keyProfiles,
 }
 
 // FormatConfig serializes cfg to a TOML string representing the effective configuration.
@@ -153,7 +165,6 @@ func GetConfigValue(cfg Config, key string) (string, error) {
 		keyAdditionalMounts: strings.Join(cfg.AdditionalMounts, ","),
 		keyInheritEnv:       strings.Join(cfg.InheritEnv, ","),
 		keyEnvFiles:         strings.Join(cfg.EnvFiles, ","),
-		keyProfiles:         strings.Join(cfg.Profiles, ","),
 		keyHandoffRoot:      cfg.HandoffRoot,
 		keyHandoffGhqRoot:   cfg.HandoffGhqRoot,
 		keyHandoffSession:   cfg.HandoffSession,
@@ -223,7 +234,7 @@ func configListValueFrom(viperInst *viper.Viper, key string) []string {
 
 func parseConfigValue(key, value string) (any, error) {
 	switch key {
-	case keyAdditionalMounts, keyInheritEnv, keyEnvFiles, keyProfiles:
+	case keyAdditionalMounts, keyInheritEnv, keyEnvFiles:
 		return configListValue(value), nil
 	case keyInit:
 		b, err := strconv.ParseBool(value)
@@ -529,6 +540,11 @@ func LoadConfigFrom(configDir string) (Config, error) {
 		return Config{}, fmt.Errorf("parsing runtime_options: %w", err)
 	}
 
+	var profiles map[string]Profile
+	if err := viperInst.UnmarshalKey(keyProfiles, &profiles); err != nil {
+		return Config{}, fmt.Errorf("parsing profiles: %w", err)
+	}
+
 	var workspaces map[string]Workspace
 	if err := viperInst.UnmarshalKey(keyWorkspaces, &workspaces); err != nil {
 		return Config{}, fmt.Errorf("parsing workspaces: %w", err)
@@ -556,7 +572,7 @@ func LoadConfigFrom(configDir string) (Config, error) {
 		HandoffRoot:      viperInst.GetString(keyHandoffRoot),
 		HandoffGhqRoot:   viperInst.GetString(keyHandoffGhqRoot),
 		HandoffSession:   viperInst.GetString(keyHandoffSession),
-		Profiles:         configListValueFrom(viperInst, keyProfiles),
+		Profiles:         profiles,
 		Workspaces:       workspaces,
 	}, nil
 }

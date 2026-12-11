@@ -26,30 +26,37 @@ import (
 	"testing"
 
 	"github.com/Warashi/chelly/internal/cmd"
+	"github.com/Warashi/chelly/internal/config"
 	"github.com/Warashi/chelly/internal/session"
 )
 
 const (
 	containerGhq   = "/home/user/ghq"
 	profileEnv     = "CHELLY_AGENT_PROFILE"
+	hookLogEnv     = "HOOK_LOG"
 	profileWeb     = "web"
 	nixMount       = "/nix:/nix:ro"
 	argHandoff     = "--handoff"
 	podmanIdleBody = `case "$1" in image) echo abc123;; ps) ;; *) exit 1;; esac`
 )
 
+// recordingHook prints to stdout, which must not reach chelly's, and records
+// what a pre_run command sees in $HOOK_LOG.
+const recordingHook = `echo hook output; printf "%s|%s|%s|%s" ` +
+	`"$CHELLY_AGENT_PROFILE" "$CHELLY_SESSION_NAME" "$CHELLY_RUN_MOUNTS" "$(pwd -P)" >"$HOOK_LOG"`
+
 var errExecCaptured = errors.New("exec captured")
 
 type launch struct {
 	args    []string
-	profile string
 	session string
 	called  bool
 }
 
 // sessionFixture configures chelly with a handoff root, a notes clone the
-// configuration always mounts and that is the session directory, the daily and
-// web profiles, and a web workspace.
+// configuration always mounts and that is the session directory, a web
+// workspace, and profiles: default, web with a hook that records what it sees
+// in $HOOK_LOG, and broken with a failing hook.
 func sessionFixture(t *testing.T, podmanBody string) (string, string) {
 	t.Helper()
 
@@ -69,12 +76,24 @@ handoff_root = "`+root+`"
 handoff_ghq_root = "`+containerGhq+`"
 handoff_session_directory = "`+notes+`"
 
-profiles = ["daily", "web"]
+[profiles.default]
+run_args = ["--network=default"]
+
+[profiles.web]
+run_args = ["--network=web"]
+pre_run = [
+  ["sh", "-c", '`+recordingHook+`'],
+  ["true"],
+]
+
+[profiles.broken]
+pre_run = [["false"]]
 
 [workspaces.web]
 additional_mounts = ["/web.json:/etc/managed.json:ro"]
 `)
 	t.Setenv("XDG_CONFIG_HOME", configHome)
+	t.Setenv(hookLogEnv, filepath.Join(configHome, "hook.log"))
 	// --handoff enters the session directory; t.Chdir restores the original one.
 	t.Chdir(t.TempDir())
 
@@ -96,11 +115,10 @@ func makeClone(t *testing.T, root, path string) string {
 func captureExec(t *testing.T) *launch {
 	t.Helper()
 
-	got := &launch{args: nil, profile: "", session: "", called: false}
+	got := &launch{args: nil, session: "", called: false}
 
 	cmd.SetExecContainer(t, func(_ string, args []string) error {
 		got.args = args
-		got.profile = os.Getenv(profileEnv)
 		got.session = os.Getenv("CHELLY_SESSION_NAME")
 		got.called = true
 
@@ -108,6 +126,28 @@ func captureExec(t *testing.T) *launch {
 	})
 
 	return got
+}
+
+// network returns the --network argument of a run.
+func network(args []string) string {
+	for _, arg := range args {
+		if value, ok := strings.CutPrefix(arg, "--network="); ok {
+			return value
+		}
+	}
+
+	return ""
+}
+
+func hookLog(t *testing.T) string {
+	t.Helper()
+
+	data, err := os.ReadFile(os.Getenv(hookLogEnv)) //nolint:gosec // test-owned path
+	if err != nil {
+		t.Fatalf("reading the hook log: %v", err)
+	}
+
+	return string(data)
 }
 
 func volumes(args []string) []string {
@@ -128,7 +168,7 @@ func TestRunHandoff_MountsTheClonesAfterTheConfigAndWorkspaceMounts(t *testing.T
 	lib := makeClone(t, root, "github.com/acme/lib/fix")
 	got := captureExec(t)
 
-	err := runChelly(t, argHandoff, "fix", "--profile", "daily", "--workspace", profileWeb, "--", "claude", "--resume")
+	err := runChelly(t, argHandoff, "fix", "--profile", profileWeb, "--workspace", profileWeb, "--", "claude", "--resume")
 	if !errors.Is(err, errExecCaptured) {
 		t.Fatalf("run = %v, want the captured exec", err)
 	}
@@ -148,8 +188,13 @@ func TestRunHandoff_MountsTheClonesAfterTheConfigAndWorkspaceMounts(t *testing.T
 		t.Errorf("command = %v, want claude --resume", tail)
 	}
 
-	if !strings.Contains(strings.Join(got.args, " "), "--workdir "+notes) || got.profile != "daily" {
-		t.Errorf("args = %v, profile = %q, want the session directory and daily", got.args, got.profile)
+	if !strings.Contains(strings.Join(got.args, " "), "--workdir "+notes) || network(got.args) != profileWeb {
+		t.Errorf("args = %v, want the session directory and the web network", got.args)
+	}
+
+	wantHook := profileWeb + "|fix|" + strings.Join(want[1:], ",") + "|" + notes
+	if log := hookLog(t); log != wantHook {
+		t.Errorf("hook saw %q, want %q", log, wantHook)
 	}
 }
 
@@ -166,8 +211,8 @@ func TestRun_PassesFlagsAfterTheCommandToIt(t *testing.T) {
 		t.Errorf("command = %v, want claude --handoff x", tail)
 	}
 
-	if got.profile != "" {
-		t.Errorf("profile = %q, want an inherited profile name dropped", got.profile)
+	if network(got.args) != config.DefaultProfile {
+		t.Errorf("network = %q, want the default profile despite an inherited profile name", network(got.args))
 	}
 }
 
@@ -187,8 +232,8 @@ func TestRun_ProfileAndWorkspaceAreSelectedSeparately(t *testing.T) {
 		t.Fatalf("run = %v, want the captured exec", err)
 	}
 
-	if mounts := volumes(got.args); !slices.Equal(mounts, base) || got.profile != profileWeb {
-		t.Errorf("--profile web: mounts = %v, profile = %q, want no added mounts and web", mounts, got.profile)
+	if mounts := volumes(got.args); !slices.Equal(mounts, base) || network(got.args) != profileWeb {
+		t.Errorf("--profile web: args = %v, want no added mounts and the web network", got.args)
 	}
 
 	if err := runChelly(t, "--workspace", profileWeb); !errors.Is(err, errExecCaptured) {
@@ -196,13 +241,13 @@ func TestRun_ProfileAndWorkspaceAreSelectedSeparately(t *testing.T) {
 	}
 
 	want := append(slices.Clone(base), "/web.json:/etc/managed.json:ro")
-	if mounts := volumes(got.args); !slices.Equal(mounts, want) || got.profile != "" {
-		t.Errorf("--workspace web: mounts = %v, profile = %q, want the web mounts and no profile", mounts, got.profile)
+	if mounts := volumes(got.args); !slices.Equal(mounts, want) || network(got.args) != config.DefaultProfile {
+		t.Errorf("--workspace web: args = %v, want the web mounts and the default network", got.args)
 	}
 }
 
 //nolint:paralleltest // sessionFixture sets the environment and the working directory
-func TestRun_RefusesUnknownProfilesAndHandoffs(t *testing.T) {
+func TestRun_RefusesUnknownProfilesFailingHooksAndHandoffs(t *testing.T) {
 	sessionFixture(t, podmanIdleBody)
 	got := captureExec(t)
 
@@ -212,6 +257,10 @@ func TestRun_RefusesUnknownProfilesAndHandoffs(t *testing.T) {
 
 	if err := runChelly(t, "--profile", ""); !errors.Is(err, cmd.ErrUnknownProfile) {
 		t.Errorf("run --profile '' = %v, want %v", err, cmd.ErrUnknownProfile)
+	}
+
+	if err := runChelly(t, "--profile", "broken"); err == nil {
+		t.Error("run --profile broken succeeded despite its failing hook")
 	}
 
 	for _, name := range []string{"nope", ""} {
@@ -344,8 +393,9 @@ func TestRun_CompletesHandoffProfileAndWorkspaceNames(t *testing.T) {
 		t.Errorf("handoff completion = %q, want %q", got, want)
 	}
 
-	if got := complete(t, "--profile", ""); !slices.Equal(got, []string{"daily", profileWeb, ":4"}) {
-		t.Errorf("profile completion = %q, want daily and web", got)
+	wantProfiles := []string{"broken", config.DefaultProfile, profileWeb, ":4"}
+	if got := complete(t, "--profile", ""); !slices.Equal(got, wantProfiles) {
+		t.Errorf("profile completion = %q, want every profile", got)
 	}
 
 	if got := complete(t, "--workspace", "w"); !slices.Equal(got, []string{profileWeb, ":4"}) {

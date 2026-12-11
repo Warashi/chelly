@@ -475,13 +475,11 @@ func newHandoffs(cobraCmd *cobra.Command, dir string, withAgent bool) (*handoff.
 }
 
 // ownerOnlyEnv must not reach the agent side: the owner's SSH agent would let
-// the agent authenticate as the owner, agent commits must keep the identity
-// configured in the image, and a profile name inherited from an outer run
-// must not select a profile for the runtime.
+// the agent authenticate as the owner, and agent commits must keep the
+// identity configured in the image.
 var ownerOnlyEnv = []string{
 	"SSH_AUTH_SOCK", "SSH_AGENT_PID",
 	"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL",
-	agentProfileEnv,
 }
 
 // containerAgent runs handoff scripts in the chelly container with the
@@ -501,8 +499,18 @@ func newContainerAgent(ctx context.Context, cfg config.Config, stderr io.Writer)
 		return containerAgent{}, err
 	}
 
+	profile, err := profileOf(cfg, config.HandoffProfile, false)
+	if err != nil {
+		return containerAgent{}, err
+	}
+
 	if err := container.CheckImage(ctx, cfg.ContainerCmd); err != nil {
 		return containerAgent{}, fmt.Errorf("checking image: %w", err)
+	}
+
+	err = runHooks(ctx, profile.PreRun, cfg.HandoffRoot, config.HandoffProfile, cfg.AdditionalMounts, stderr)
+	if err != nil {
+		return containerAgent{}, err
 	}
 
 	envFiles, skipped, err := config.ResolveEnvFiles(cfg.EnvFiles, cfg.HandoffRoot)
@@ -514,7 +522,9 @@ func newContainerAgent(ctx context.Context, cfg config.Config, stderr io.Writer)
 		_, _ = fmt.Fprintf(stderr, "chelly: warning: env file %q not found, skipping\n", entry)
 	}
 
-	return containerAgent{cfg: cfg, extraArgs: extraArgs, envFiles: envFiles, stderr: stderr}, nil
+	return containerAgent{
+		cfg: cfg, extraArgs: append(extraArgs, profile.RunArgs...), envFiles: envFiles, stderr: stderr,
+	}, nil
 }
 
 func (a containerAgent) Run(
