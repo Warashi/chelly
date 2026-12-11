@@ -15,6 +15,7 @@ The implementation is split by feature under `internal`:
 | `internal/config`    | Config struct, loading from file/environment, formatting, updates  |
 | `internal/container` | Container argument construction, TTY detection, command execution  |
 | `internal/git`       | Git metadata resolution for linked worktree-aware runtime mounts   |
+| `internal/handoff`   | Handoff names and IDs, and moving history to and from agent clones |
 
 ## Config loading
 

@@ -35,6 +35,7 @@ and provides commands to run tools inside that container.`,
 	rootCmd.AddCommand(newBuildCommand())
 	rootCmd.AddCommand(newRunCommand())
 	rootCmd.AddCommand(newConfigCommand())
+	rootCmd.AddCommand(newHandoffCommand())
 
 	return rootCmd
 }

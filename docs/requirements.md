@@ -60,6 +60,24 @@ Write a key-value pair to `config.toml`.
 - For `init`, `value` is a boolean (`true`/`false`) and is written as a TOML boolean
 - Environment variable overrides still take precedence when reading back via `list`/`get`
 
+### `chelly handoff`
+
+Move Git history between the owner's repository and agent clones that live in a separate workspace root, so that an agent works on its own copy and the owner reviews and takes its commits.
+
+Each handoff has a NAME chosen by the owner and an ID derived from it. The ID is used as the clone directory, the remote name suffix, and the bundle file name.
+
+- A NAME that matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`, does not start with `x-`, and is a valid Git ref component (no `..`, no trailing `.` or `.lock`) is its own ID
+- Any other NAME becomes `x-` followed by the lowercase hex of its UTF-8 bytes; such IDs longer than 200 bytes are rejected
+- NAMEs with control characters are rejected
+
+#### `chelly handoff id NAME`
+
+Print the ID of NAME. Works outside a repository.
+
+#### `chelly handoff name ID`
+
+Print the NAME whose ID is ID. Fails for strings that `id` never produces (for example `x-6d61696e`, because the ID of `main` is `main`).
+
 ## Configuration
 
 Config file: `$XDG_CONFIG_HOME/chelly/config.toml` (default: `$HOME/.config/chelly/config.toml`)
