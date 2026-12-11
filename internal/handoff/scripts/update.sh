@@ -1,8 +1,8 @@
 umask 0027
 branch=$1 tip=$2 source=$3
-cd "$workspace"
-clean || { echo "agent workspace is not clean; commit or discard first" >&2; exit 1; }
-bundle="${workspace}.bundle.$$"
+cd "$clone"
+clean || { echo "agent clone is not clean; commit or discard first" >&2; exit 1; }
+bundle="${clone}.bundle.$$"
 trap 'rm -f -- "$bundle"' EXIT
 cat >"$bundle"
 # Without new commits there is no bundle, so only the tip is checked.

@@ -53,12 +53,12 @@ type Handoffs struct {
 
 // record is what the remote of one handoff stores.
 type record struct {
-	id        string
-	remote    string
-	bundle    string
-	base      string
-	branch    string
-	workspace string
+	id     string
+	remote string
+	bundle string
+	base   string
+	branch string
+	clone  string
 }
 
 // agentBranch is the branch the clone was created on and update returns to;
@@ -83,7 +83,7 @@ func (h *Handoffs) printf(format string, args ...any) error {
 func (h *Handoffs) open(ctx context.Context) (repo, error) {
 	info, err := os.Stat(h.Root)
 	if err != nil || !info.IsDir() {
-		return repo{}, fmt.Errorf("%w: workspace root %s is not a directory", ErrHandoff, h.Root)
+		return repo{}, fmt.Errorf("%w: handoff root %s is not a directory", ErrHandoff, h.Root)
 	}
 
 	return openRepo(ctx, h.Dir)
@@ -105,12 +105,12 @@ func resolve(ctx context.Context, owner repo, name string) (string, error) {
 
 func newRecord(owner repo, handoffID string) record {
 	return record{
-		id:        handoffID,
-		remote:    remotePrefix + handoffID,
-		bundle:    filepath.Join(owner.gitDir, bundleDir, handoffID+".bundle"),
-		base:      "",
-		branch:    "",
-		workspace: "",
+		id:     handoffID,
+		remote: remotePrefix + handoffID,
+		bundle: filepath.Join(owner.gitDir, bundleDir, handoffID+".bundle"),
+		base:   "",
+		branch: "",
+		clone:  "",
 	}
 }
 
@@ -130,7 +130,7 @@ func load(ctx context.Context, owner repo, name string) (record, error) {
 
 	rec.branch, _ = owner.output(ctx, "config", "--get", rec.key("chelly-branch"))
 
-	rec.workspace, err = owner.output(ctx, "config", "--get", rec.key("chelly-workspace"))
+	rec.clone, err = owner.output(ctx, "config", "--get", rec.key("chelly-workspace"))
 	if err != nil {
 		return record{}, err
 	}
@@ -205,7 +205,7 @@ func ghqRoots(ctx context.Context, owner repo) ([]string, error) {
 func checkProject(project string) (string, error) {
 	for component := range strings.SplitSeq(project, "/") {
 		if !namePattern.MatchString(component) {
-			return "", fmt.Errorf("%w: ghq path %q is not usable as a workspace path", ErrHandoff, project)
+			return "", fmt.Errorf("%w: ghq path %q is not usable as a clone path", ErrHandoff, project)
 		}
 	}
 

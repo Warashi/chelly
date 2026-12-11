@@ -1,6 +1,6 @@
 umask 0027
-cd "$workspace"
-bundle="${workspace}.bundle.$$"
+cd "$clone"
+bundle="${clone}.bundle.$$"
 trap 'rm -f -- "$bundle"' EXIT
 cat >"$bundle"
 # Refs already in the clone make no bundle; then only the objects are checked.

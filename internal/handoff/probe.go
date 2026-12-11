@@ -36,8 +36,8 @@ type probe struct {
 
 func (h *Handoffs) probe(ctx context.Context, rec record) (probe, error) {
 	var out bytes.Buffer
-	if err := h.runScript(ctx, "probe", rec.workspace, nil, nil, &out); err != nil {
-		return probe{}, fmt.Errorf("%w: cannot probe agent workspace %s: %w", ErrHandoff, rec.workspace, err)
+	if err := h.runScript(ctx, "probe", rec.clone, nil, nil, &out); err != nil {
+		return probe{}, fmt.Errorf("%w: cannot probe agent clone %s: %w", ErrHandoff, rec.clone, err)
 	}
 
 	text := strings.TrimSuffix(out.String(), "\n")
@@ -66,7 +66,7 @@ func (h *Handoffs) probeExisting(ctx context.Context, rec record) (probe, error)
 	}
 
 	if state.missing {
-		return probe{}, fmt.Errorf("%w: agent workspace %s is missing; run create", ErrHandoff, rec.workspace)
+		return probe{}, fmt.Errorf("%w: agent clone %s is missing; run create", ErrHandoff, rec.clone)
 	}
 
 	return state, nil
@@ -86,7 +86,7 @@ func (h *Handoffs) requireCollected(ctx context.Context, owner repo, rec record)
 	}
 
 	if state.dirty != 0 {
-		return probe{}, fmt.Errorf("%w: agent workspace has uncommitted changes; commit and fetch, or discard them first",
+		return probe{}, fmt.Errorf("%w: agent clone has uncommitted changes; commit and fetch, or discard them first",
 			ErrHandoff)
 	}
 

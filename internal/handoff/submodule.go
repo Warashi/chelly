@@ -79,10 +79,10 @@ func (h *Handoffs) sendSubmodule(ctx context.Context, owner repo, rec record, su
 	defer func() { _ = subRepo.run(context.WithoutCancel(ctx), nil, io.Discard, "update-ref", "-d", transferRef) }()
 
 	err := withBundle(ctx, subRepo, []string{transferRef}, func(bundle io.Reader) error {
-		return h.runScript(ctx, "submodule", rec.workspace, []string{sub.path, sub.commit}, bundle, io.Discard)
+		return h.runScript(ctx, "submodule", rec.clone, []string{sub.path, sub.commit}, bundle, io.Discard)
 	})
 	if err != nil {
-		return fmt.Errorf("%w: cannot send submodule %s to %s: %w", ErrHandoff, sub.path, rec.workspace, err)
+		return fmt.Errorf("%w: cannot send submodule %s to %s: %w", ErrHandoff, sub.path, rec.clone, err)
 	}
 
 	return nil

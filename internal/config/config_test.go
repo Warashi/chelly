@@ -47,7 +47,7 @@ const (
 	keyRuntimeOptionsRun   = "runtime_options.podman.run"
 	keyRuntimeOptionsBuild = "runtime_options.podman.build"
 	testCaseNameEmpty      = "empty"
-	testHandoffRoot        = "/srv/workspaces"
+	testHandoffRoot        = "/srv/handoff"
 )
 
 func assertStringSlice(t *testing.T, name string, got, want []string) {
@@ -145,7 +145,7 @@ func TestGetConfigValue(t *testing.T) {
 		{"inherit_env", testInheritEnv + "," + testInheritEnv2},
 		{"env_files", testEnvFile + "," + testEnvFile2},
 		{keyRuntimeOptionsRun, testExtraArg + "," + testExtraArg2},
-		{"handoff_workspaces", testHandoffRoot},
+		{"handoff_root", testHandoffRoot},
 		{"handoff_ghq_root", ""},
 		{"handoff_session_directory", ""},
 	}
@@ -670,7 +670,7 @@ init = true
 	t.Setenv("CHELLY_INHERIT_ENV", testInheritEnv+","+testInheritEnv2)
 	t.Setenv("CHELLY_ENV_FILES", testEnvFile+","+testEnvFile2)
 	t.Setenv("CHELLY_INIT", "false")
-	t.Setenv("CHELLY_HANDOFF_WORKSPACES", testHandoffRoot)
+	t.Setenv("CHELLY_HANDOFF_ROOT", testHandoffRoot)
 
 	cfg, err := config.LoadConfigFrom(dir)
 	if err != nil {
@@ -711,7 +711,7 @@ func TestLoadConfigFrom_HandoffRootDefaultsToXDGDataHome(t *testing.T) {
 		t.Fatalf("LoadConfigFrom: %v", err)
 	}
 
-	if want := filepath.Join(data, "chelly", "workspaces"); cfg.HandoffRoot != want {
+	if want := filepath.Join(data, "chelly", "handoff"); cfg.HandoffRoot != want {
 		t.Errorf("HandoffRoot: got %q, want %q", cfg.HandoffRoot, want)
 	}
 }

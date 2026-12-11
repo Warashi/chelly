@@ -35,7 +35,7 @@ import (
 func handoffSession(
 	ctx context.Context, cfg config.Config, opts runOptions, currentDir string, stderr io.Writer,
 ) ([]string, error) {
-	workspace := session.New(cfg.HandoffRoot, cfg.HandoffGhqRoot, cfg.AdditionalMounts)
+	handoffRoot := session.New(cfg.HandoffRoot, cfg.HandoffGhqRoot, cfg.AdditionalMounts)
 	name, collect := opts.handoff, opts.handoffSet
 
 	if session.IsDefaultBranch(name) {
@@ -48,7 +48,7 @@ func handoffSession(
 
 	if collect {
 		var err error
-		if plan, err = workspace.Collect(name); err != nil {
+		if plan, err = handoffRoot.Collect(name); err != nil {
 			return nil, fmt.Errorf("collecting handoff clones: %w", err)
 		}
 
@@ -58,7 +58,7 @@ func handoffSession(
 	}
 
 	targets := plan.Targets
-	if clone, ok := workspace.Target(currentDir); ok && !slices.Contains(targets, clone) {
+	if clone, ok := handoffRoot.Target(currentDir); ok && !slices.Contains(targets, clone) {
 		targets = append(targets, clone)
 	}
 
@@ -79,10 +79,10 @@ func completeHandoff(_ *cobra.Command, _ []string, toComplete string) ([]string,
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 
-	workspace := session.New(cfg.HandoffRoot, cfg.HandoffGhqRoot, cfg.AdditionalMounts)
+	handoffRoot := session.New(cfg.HandoffRoot, cfg.HandoffGhqRoot, cfg.AdditionalMounts)
 
 	var names []string
-	for _, candidate := range workspace.Candidates(toComplete) {
+	for _, candidate := range handoffRoot.Candidates(toComplete) {
 		names = append(names, candidate.Name+"\t"+strings.Join(candidate.Projects, ", "))
 	}
 

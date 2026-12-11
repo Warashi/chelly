@@ -27,7 +27,7 @@ import (
 //go:embed scripts/*.sh
 var scripts embed.FS
 
-// Agent runs a bash script on the agent side, where the workspace root is
+// Agent runs a bash script on the agent side, where the handoff root is
 // reachable, and never on the owner's side. args are passed as the script's
 // positional parameters. A nil stdin must read as empty, never as a terminal:
 // a runtime that attaches a terminal it was not given can hang.
@@ -36,18 +36,18 @@ type Agent interface {
 }
 
 // runScript runs the named script for one clone, behind the Git isolation
-// and the guard that keeps the clone path inside the workspace root.
+// and the guard that keeps the clone path inside the handoff root.
 func (h *Handoffs) runScript(
-	ctx context.Context, name, workspace string, args []string, stdin io.Reader, stdout io.Writer,
+	ctx context.Context, name, clone string, args []string, stdin io.Reader, stdout io.Writer,
 ) error {
 	script, err := composeScript("git-env", "guard", name)
 	if err != nil {
 		return err
 	}
 
-	scriptArgs := append([]string{h.Root, workspace}, args...)
+	scriptArgs := append([]string{h.Root, clone}, args...)
 	if err := h.Agent.Run(ctx, script, scriptArgs, stdin, stdout); err != nil {
-		return fmt.Errorf("agent %s in %s: %w", name, workspace, err)
+		return fmt.Errorf("agent %s in %s: %w", name, clone, err)
 	}
 
 	return nil

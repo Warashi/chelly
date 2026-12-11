@@ -189,7 +189,7 @@ func newHandoffCreateCommand() *cobra.Command {
 
 	createCmd := &cobra.Command{
 		Use:          "create [NAME [COMMIT]]",
-		Short:        "Clone HEAD, or COMMIT without moving HEAD, into a new agent workspace",
+		Short:        "Clone HEAD, or COMMIT without moving HEAD, into a new agent clone",
 		Args:         cobra.MaximumNArgs(2), //nolint:mnd // NAME and COMMIT
 		SilenceUsage: true,
 		RunE: func(cobraCmd *cobra.Command, args []string) error {
@@ -241,7 +241,7 @@ func newHandoffUpdateCommand() *cobra.Command {
 
 	updateCmd := &cobra.Command{
 		Use:          "update [NAME...]",
-		Short:        "Reset the agent workspace to the tip of your branch",
+		Short:        "Reset the agent clone to the tip of your branch",
 		SilenceUsage: true,
 		RunE: func(cobraCmd *cobra.Command, args []string) error {
 			list, err := selected.resolve(cobraCmd, args)
@@ -261,7 +261,7 @@ func newHandoffUpdateCommand() *cobra.Command {
 func newHandoffSendCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:          "send [NAME [REF...]]",
-		Short:        "Deliver your branches to upstream/<branch> in the agent workspace",
+		Short:        "Deliver your branches to upstream/<branch> in the agent clone",
 		SilenceUsage: true,
 		RunE: func(cobraCmd *cobra.Command, args []string) error {
 			handoffs, err := newHandoffs(cobraCmd, "", true)
@@ -287,7 +287,7 @@ func newHandoffRemoveCommand() *cobra.Command {
 
 	removeCmd := &cobra.Command{
 		Use:          "remove [NAME...]",
-		Short:        "Delete agent workspaces and their remotes",
+		Short:        "Delete agent clones and their remotes",
 		SilenceUsage: true,
 		RunE: func(cobraCmd *cobra.Command, args []string) error {
 			list, err := selected.resolve(cobraCmd, args)
@@ -334,7 +334,7 @@ func newHandoffListCommand() *cobra.Command {
 		},
 	}
 
-	listCmd.Flags().BoolVar(&all, "all", false, "list the clones of every repository under the workspace root")
+	listCmd.Flags().BoolVar(&all, "all", false, "list the clones of every repository under the handoff root")
 	listCmd.Flags().BoolVar(&asJSON, "json", false, "print a JSON array")
 
 	return listCmd
@@ -376,7 +376,7 @@ func printEntries(out io.Writer, entries []handoff.Entry) error {
 func newHandoffWhereCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:          "where",
-		Short:        "Print the directory holding this repository's agent workspaces",
+		Short:        "Print the directory holding this repository's agent clones",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cobraCmd *cobra.Command, _ []string) error {
@@ -485,7 +485,7 @@ var ownerOnlyEnv = []string{
 }
 
 // containerAgent runs handoff scripts in the chelly container with the
-// workspace root as the current directory, the same way chelly run would
+// handoff root as the current directory, the same way chelly run would
 // from there, but as a child process with stdin and stdout connected to the
 // caller's pipes and never a terminal.
 type containerAgent struct {

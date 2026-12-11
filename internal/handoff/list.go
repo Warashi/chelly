@@ -72,7 +72,7 @@ type cloneStatus struct {
 const scanFields = 4
 
 // List returns the handoffs of the owner's repository, or with all the
-// clones of every repository under the workspace root. The clones are
+// clones of every repository under the handoff root. The clones are
 // inspected in a single agent run however many there are.
 func (h *Handoffs) List(ctx context.Context, all bool) ([]Entry, error) {
 	if all {
@@ -125,7 +125,7 @@ func (h *Handoffs) List(ctx context.Context, all bool) ([]Entry, error) {
 func (h *Handoffs) listAll(ctx context.Context) ([]Entry, error) {
 	info, err := os.Stat(h.Root)
 	if err != nil || !info.IsDir() {
-		return nil, fmt.Errorf("%w: workspace root %s is not a directory", ErrHandoff, h.Root)
+		return nil, fmt.Errorf("%w: handoff root %s is not a directory", ErrHandoff, h.Root)
 	}
 
 	clones, err := h.scan(ctx, h.Root)
@@ -252,7 +252,7 @@ func describe(ctx context.Context, owner repo, proj, handoffID string, clone clo
 	entry.Base, entry.RecordedBranch = rec.base, rec.branch
 
 	if !found {
-		entry.Clone, entry.State = rec.workspace, StateMissing
+		entry.Clone, entry.State = rec.clone, StateMissing
 
 		return entry
 	}

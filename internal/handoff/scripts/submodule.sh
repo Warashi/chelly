@@ -1,9 +1,9 @@
 umask 0027
 export GIT_LITERAL_PATHSPECS=1
 path=$1 commit=$2
-cd "$workspace"
+cd "$clone"
 test "$(git ls-tree --format="%(objecttype) %(objectname)" HEAD -- "$path")" = "commit $commit" || exit 90
-bundle="${workspace}.bundle.$$"
+bundle="${clone}.bundle.$$"
 trap 'rm -f -- "$bundle"' EXIT
 cat >"$bundle"
 if [ ! -e "$path/.git" ]; then

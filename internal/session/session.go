@@ -30,8 +30,8 @@ import (
 	"github.com/Warashi/chelly/internal/handoff"
 )
 
-// ErrNoWorkspace is returned when no clone of a handoff can be mounted.
-var ErrNoWorkspace = errors.New("no workspace")
+// ErrNoClone is returned when no clone of a handoff can be mounted.
+var ErrNoClone = errors.New("no clone")
 
 // defaultBranches name the trunk of every repository, so a clone named after one
 // does not tell which repositories take part in a handoff.
@@ -43,8 +43,8 @@ func IsDefaultBranch(name string) bool {
 	return slices.Contains(defaultBranches, name)
 }
 
-// Workspace is the handoff workspace root as a chelly run sees it.
-type Workspace struct {
+// Root is the handoff root as a chelly run sees it.
+type Root struct {
 	root    string
 	ghqRoot string
 	fixed   []string
@@ -66,16 +66,16 @@ type Candidate struct {
 	Projects []string
 }
 
-// New returns the workspace below root whose clones mount under ghqRoot in the
+// New returns the handoff root whose clones mount under ghqRoot in the
 // container. Mount sources inside root are fixed: the configuration always
 // mounts them and several sessions share them.
-func New(root, ghqRoot string, mounts []string) Workspace {
+func New(root, ghqRoot string, mounts []string) Root {
 	physical, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		physical = ""
 	}
 
-	workspace := Workspace{root: physical, ghqRoot: ghqRoot, fixed: nil}
+	handoffRoot := Root{root: physical, ghqRoot: ghqRoot, fixed: nil}
 
 	for _, mount := range mounts {
 		source, _, _ := strings.Cut(mount, ":")
@@ -83,16 +83,16 @@ func New(root, ghqRoot string, mounts []string) Workspace {
 			continue
 		}
 
-		if source = resolve(source); workspace.inside(source) {
-			workspace.fixed = append(workspace.fixed, source)
+		if source = resolve(source); handoffRoot.inside(source) {
+			handoffRoot.fixed = append(handoffRoot.fixed, source)
 		}
 	}
 
-	return workspace
+	return handoffRoot
 }
 
 // Collect returns the mounts of every clone of the handoff NAME.
-func (w Workspace) Collect(name string) (Plan, error) {
+func (w Root) Collect(name string) (Plan, error) {
 	plan := Plan{Mounts: nil, Targets: nil, Skipped: nil}
 
 	handoffID, err := handoff.ID(name)
@@ -101,7 +101,7 @@ func (w Workspace) Collect(name string) (Plan, error) {
 	}
 
 	if w.root == "" {
-		return plan, fmt.Errorf("%w named '%s': workspace root does not exist", ErrNoWorkspace, name)
+		return plan, fmt.Errorf("%w named '%s': the handoff root does not exist", ErrNoClone, name)
 	}
 
 	for _, clone := range w.clones() {
@@ -121,7 +121,7 @@ func (w Workspace) Collect(name string) (Plan, error) {
 	}
 
 	if len(plan.Mounts) == 0 {
-		return plan, fmt.Errorf("%w named '%s' under %s", ErrNoWorkspace, name, w.root)
+		return plan, fmt.Errorf("%w named '%s' under %s", ErrNoClone, name, w.root)
 	}
 
 	return plan, nil
@@ -129,7 +129,7 @@ func (w Workspace) Collect(name string) (Plan, error) {
 
 // Target returns the clone that contains dir unless the configuration always
 // mounts it.
-func (w Workspace) Target(dir string) (string, bool) {
+func (w Root) Target(dir string) (string, bool) {
 	dir = resolve(dir)
 	if w.root == "" || !w.inside(dir) {
 		return "", false
@@ -149,7 +149,7 @@ func (w Workspace) Target(dir string) (string, bool) {
 
 // Candidates returns the handoff names starting with prefix that Collect would
 // find, sorted by name.
-func (w Workspace) Candidates(prefix string) []Candidate {
+func (w Root) Candidates(prefix string) []Candidate {
 	found := map[string][]string{}
 
 	for _, clone := range w.clones() {
@@ -179,7 +179,7 @@ func (w Workspace) Candidates(prefix string) []Candidate {
 
 // clones lists the first directories with a .git below root, two or more levels
 // deep. WalkDir does not follow symlinks, so clones outside root are not found.
-func (w Workspace) clones() []string {
+func (w Root) clones() []string {
 	if w.root == "" {
 		return nil
 	}
@@ -213,19 +213,19 @@ func (w Workspace) clones() []string {
 
 // project returns the ghq path of a clone; a ghq path has a host and at least
 // one more component.
-func (w Workspace) project(clone string) (string, bool) {
+func (w Root) project(clone string) (string, bool) {
 	project := filepath.Dir(strings.TrimPrefix(clone, w.root+"/"))
 
 	return project, strings.Contains(project, "/")
 }
 
-func (w Workspace) isFixedProject(project string) bool {
+func (w Root) isFixedProject(project string) bool {
 	prefix := filepath.Join(w.root, project) + "/"
 
 	return slices.ContainsFunc(w.fixed, func(path string) bool { return strings.HasPrefix(path, prefix) })
 }
 
-func (w Workspace) inside(path string) bool {
+func (w Root) inside(path string) bool {
 	return w.root != "" && strings.HasPrefix(path, w.root+"/")
 }
 

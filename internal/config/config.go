@@ -40,7 +40,7 @@ const (
 	keyEnvFiles         = "env_files"
 	keyInit             = "init"
 	keyRuntimeOptions   = "runtime_options"
-	keyHandoffRoot      = "handoff_workspaces"
+	keyHandoffRoot      = "handoff_root"
 	keyHandoffGhqRoot   = "handoff_ghq_root"
 	keyHandoffSession   = "handoff_session_directory"
 	keyProfiles         = "profiles"
@@ -99,7 +99,7 @@ type Config struct {
 	InheritEnv       []string           `toml:"inherit_env"`
 	EnvFiles         []string           `toml:"env_files"`
 	RuntimeOptions   []RuntimeOption    `toml:"runtime_options"`
-	HandoffRoot      string             `toml:"handoff_workspaces"`
+	HandoffRoot      string             `toml:"handoff_root"`
 	HandoffGhqRoot   string             `toml:"handoff_ghq_root"`
 	HandoffSession   string             `toml:"handoff_session_directory"`
 	Profiles         map[string]Profile `toml:"profiles"`
@@ -588,11 +588,11 @@ func setHandoffDefaults(viperInst *viper.Viper) error {
 	return nil
 }
 
-// defaultHandoffRoot is $XDG_DATA_HOME/chelly/workspaces, falling back to
+// defaultHandoffRoot is $XDG_DATA_HOME/chelly/handoff, falling back to
 // ~/.local/share like the XDG base directory specification.
 func defaultHandoffRoot() (string, error) {
 	if xdg := os.Getenv("XDG_DATA_HOME"); xdg != "" {
-		return filepath.Join(xdg, "chelly", "workspaces"), nil
+		return filepath.Join(xdg, "chelly", "handoff"), nil
 	}
 
 	home, err := os.UserHomeDir()
@@ -600,5 +600,5 @@ func defaultHandoffRoot() (string, error) {
 		return "", fmt.Errorf("getting home dir: %w", err)
 	}
 
-	return filepath.Join(home, ".local", "share", "chelly", "workspaces"), nil
+	return filepath.Join(home, ".local", "share", "chelly", "handoff"), nil
 }

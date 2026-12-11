@@ -43,13 +43,13 @@ while [ "$1" != "chelly:latest" ]; do shift; done
 shift
 exec "$@"`
 
-// newHandoffRepo returns a workspace root and an owner repository with one
+// newHandoffRepo returns a handoff root and an owner repository with one
 // commit below a ghq root.
 func newHandoffRepo(t *testing.T) (string, string) {
 	t.Helper()
 
 	tmp := t.TempDir()
-	root := filepath.Join(tmp, "workspaces")
+	root := filepath.Join(tmp, "handoff")
 	owner := filepath.Join(tmp, "ghq", "example.com", "o", "repo")
 
 	if err := os.MkdirAll(root, 0o700); err != nil {
@@ -131,7 +131,7 @@ func TestHandoff_SameNameAcrossRepositories(t *testing.T) {
 	root, first := newHandoffRepo(t)
 	second := cloneOwnerRepo(t, first, "other")
 
-	t.Setenv("CHELLY_HANDOFF_WORKSPACES", root)
+	t.Setenv("CHELLY_HANDOFF_ROOT", root)
 	t.Chdir(first)
 
 	if out, err := runHandoff(t, "create", "topic", "--repo", first, "--repo", second); err != nil {
@@ -162,7 +162,7 @@ func TestHandoff_SameNameAcrossRepositories(t *testing.T) {
 	}
 }
 
-func TestHandoffCreate_RunsTheAgentInTheWorkspaceRootWithoutOwnerSecrets(t *testing.T) {
+func TestHandoffCreate_RunsTheAgentInTheHandoffRootWithoutOwnerSecrets(t *testing.T) {
 	podman, logFile := fakePodman(t, `[ "$1" != run ] || [ -z "${CHELLY_AGENT_PROFILE:-}" ] || exit 99
 `+execAfterImage)
 	configHome := t.TempDir()
@@ -184,7 +184,7 @@ func TestHandoffCreate_RunsTheAgentInTheWorkspaceRootWithoutOwnerSecrets(t *test
 	}
 
 	root, owner := newHandoffRepo(t)
-	t.Setenv("CHELLY_HANDOFF_WORKSPACES", root)
+	t.Setenv("CHELLY_HANDOFF_ROOT", root)
 	t.Chdir(owner)
 
 	var stdout bytes.Buffer

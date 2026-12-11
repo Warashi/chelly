@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 // Package handoff moves Git history between the owner's repository and
-// isolated agent clones kept under the handoff workspace root.
+// isolated agent clones kept under the handoff root.
 package handoff
 
 import (
@@ -45,7 +45,7 @@ var (
 	hexIDPattern = regexp.MustCompile(`^x-(?:[0-9a-f]{2})+$`)
 )
 
-// ID returns the identifier of name, used as the workspace directory, the
+// ID returns the identifier of name, used as the clone directory, the
 // remote name suffix, and the bundle file name. Names that are safe in all of
 // those places are used as is; any other name is hex-encoded behind the "x-"
 // prefix so that it can be turned back by Name.

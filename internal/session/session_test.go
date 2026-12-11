@@ -44,7 +44,7 @@ type fixture struct {
 	fixed string
 }
 
-// newFixture returns a workspace root with a notes clone the configuration
+// newFixture returns a handoff root with a notes clone the configuration
 // always mounts.
 func newFixture(t *testing.T) fixture {
 	t.Helper()
@@ -71,7 +71,7 @@ func (f fixture) clone(t *testing.T, path string) string {
 	return clone
 }
 
-func (f fixture) workspace() session.Workspace {
+func (f fixture) handoffRoot() session.Root {
 	return session.New(f.root, ghqRoot, []string{
 		"/nix:/nix:ro",
 		"claude-state:/home/user/.claude",
@@ -93,7 +93,7 @@ func TestCollect_MountsEveryCloneOfTheNameAtItsGhqPath(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	plan, err := fixt.workspace().Collect(nameFix)
+	plan, err := fixt.handoffRoot().Collect(nameFix)
 	if err != nil {
 		t.Fatalf("Collect: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestCollect_ResolvesTheNameToItsID(t *testing.T) {
 	name := login + "/fix"
 	clone := fixt.clone(t, "github.com/acme/lib/x-"+hex.EncodeToString([]byte(name)))
 
-	plan, err := fixt.workspace().Collect(name)
+	plan, err := fixt.handoffRoot().Collect(name)
 	if err != nil {
 		t.Fatalf("Collect: %v", err)
 	}
@@ -139,7 +139,7 @@ func TestCollect_SkipsProjectsTheConfigurationMounts(t *testing.T) {
 	notes := fixt.clone(t, "github.com/example/notes/fix")
 	lib := fixt.clone(t, "github.com/acme/lib/fix")
 
-	plan, err := fixt.workspace().Collect(nameFix)
+	plan, err := fixt.handoffRoot().Collect(nameFix)
 	if err != nil {
 		t.Fatalf("Collect: %v", err)
 	}
@@ -176,8 +176,8 @@ func TestCollect_DoesNotFollowSymlinksOutOfTheRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := fixt.workspace().Collect(nameFix); !errors.Is(err, session.ErrNoWorkspace) {
-		t.Errorf("Collect = %v, want %v", err, session.ErrNoWorkspace)
+	if _, err := fixt.handoffRoot().Collect(nameFix); !errors.Is(err, session.ErrNoClone) {
+		t.Errorf("Collect = %v, want %v", err, session.ErrNoClone)
 	}
 }
 
@@ -186,19 +186,19 @@ func TestCollect_RejectsUnknownAndMalformedNames(t *testing.T) {
 
 	fixt := newFixture(t)
 
-	if _, err := fixt.workspace().Collect("nothing"); !errors.Is(err, session.ErrNoWorkspace) {
-		t.Errorf("Collect(nothing) = %v, want %v", err, session.ErrNoWorkspace)
+	if _, err := fixt.handoffRoot().Collect("nothing"); !errors.Is(err, session.ErrNoClone) {
+		t.Errorf("Collect(nothing) = %v, want %v", err, session.ErrNoClone)
 	}
 
 	for _, name := range []string{"", "a\tb"} {
-		if _, err := fixt.workspace().Collect(name); !errors.Is(err, handoff.ErrInvalidName) {
+		if _, err := fixt.handoffRoot().Collect(name); !errors.Is(err, handoff.ErrInvalidName) {
 			t.Errorf("Collect(%q) = %v, want %v", name, err, handoff.ErrInvalidName)
 		}
 	}
 
 	missing := session.New(filepath.Join(fixt.root, "missing"), ghqRoot, nil)
-	if _, err := missing.Collect(nameFix); !errors.Is(err, session.ErrNoWorkspace) {
-		t.Errorf("Collect without a root = %v, want %v", err, session.ErrNoWorkspace)
+	if _, err := missing.Collect(nameFix); !errors.Is(err, session.ErrNoClone) {
+		t.Errorf("Collect without a root = %v, want %v", err, session.ErrNoClone)
 	}
 }
 
@@ -230,11 +230,11 @@ func TestCandidates_ListTheNamesCollectWouldFind(t *testing.T) {
 		{Name: login, Projects: []string{libPath}},
 	}
 
-	if got := fixt.workspace().Candidates(""); !slices.EqualFunc(got, want, equalCandidate) {
+	if got := fixt.handoffRoot().Candidates(""); !slices.EqualFunc(got, want, equalCandidate) {
 		t.Errorf("Candidates() = %v, want %v", got, want)
 	}
 
-	if got := fixt.workspace().Candidates("f"); !slices.EqualFunc(got, want[:2], equalCandidate) {
+	if got := fixt.handoffRoot().Candidates("f"); !slices.EqualFunc(got, want[:2], equalCandidate) {
 		t.Errorf("Candidates(f) = %v, want %v", got, want[:2])
 	}
 
@@ -258,14 +258,14 @@ func TestTarget_IsTheCloneAroundTheDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	workspace := fixt.workspace()
+	handoffRoot := fixt.handoffRoot()
 
-	if got, ok := workspace.Target(sub); !ok || got != app {
+	if got, ok := handoffRoot.Target(sub); !ok || got != app {
 		t.Errorf("Target(sub) = %q, %v, want %q", got, ok, app)
 	}
 
 	for _, dir := range []string{fixt.fixed, fixt.root, t.TempDir()} {
-		if got, ok := workspace.Target(dir); ok {
+		if got, ok := handoffRoot.Target(dir); ok {
 			t.Errorf("Target(%s) = %q, want no target", dir, got)
 		}
 	}

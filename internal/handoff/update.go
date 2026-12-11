@@ -78,10 +78,10 @@ func (h *Handoffs) moveClone(ctx context.Context, owner repo, rec record, source
 	args := []string{rec.agentBranch(), tip, source}
 
 	if rec.base == tip {
-		err = h.runScript(ctx, "update", rec.workspace, args, nil, io.Discard)
+		err = h.runScript(ctx, "update", rec.clone, args, nil, io.Discard)
 	} else {
 		err = withBundle(ctx, owner, []string{"^" + rec.base, source}, func(bundle io.Reader) error {
-			return h.runScript(ctx, "update", rec.workspace, args, bundle, io.Discard)
+			return h.runScript(ctx, "update", rec.clone, args, bundle, io.Discard)
 		})
 	}
 

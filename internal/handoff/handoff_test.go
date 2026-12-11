@@ -104,7 +104,7 @@ func newEnv(t *testing.T) *env {
 	tmp := t.TempDir()
 	testEnv := &env{
 		t:     t,
-		root:  filepath.Join(tmp, "workspaces"),
+		root:  filepath.Join(tmp, "handoff"),
 		owner: filepath.Join(tmp, "ghq", "example.com", "o", "repo"),
 		out:   bytes.Buffer{},
 	}

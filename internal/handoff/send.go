@@ -58,10 +58,10 @@ func (h *Handoffs) Send(ctx context.Context, name string, refs []string) error {
 	}
 
 	if len(bundled) == 0 {
-		err = h.runScript(ctx, "send", rec.workspace, pairs, nil, io.Discard)
+		err = h.runScript(ctx, "send", rec.clone, pairs, nil, io.Discard)
 	} else {
 		err = withBundle(ctx, owner, append([]string{"^" + rec.base}, bundled...), func(bundle io.Reader) error {
-			return h.runScript(ctx, "send", rec.workspace, pairs, bundle, io.Discard)
+			return h.runScript(ctx, "send", rec.clone, pairs, bundle, io.Discard)
 		})
 	}
 

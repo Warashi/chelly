@@ -44,7 +44,7 @@ type launch struct {
 	called  bool
 }
 
-// sessionFixture configures chelly with a workspace root, a notes clone the
+// sessionFixture configures chelly with a handoff root, a notes clone the
 // configuration always mounts and that is the session directory, and a web profile.
 func sessionFixture(t *testing.T, podmanBody string) (string, string) {
 	t.Helper()
@@ -61,7 +61,7 @@ func sessionFixture(t *testing.T, podmanBody string) (string, string) {
 	writeConfigFile(t, filepath.Join(configHome, "chelly"), `
 container_cmd = "`+podman+`"
 additional_mounts = ["/nix:/nix:ro", "`+notes+`:`+containerGhq+`/github.com/example/notes"]
-handoff_workspaces = "`+root+`"
+handoff_root = "`+root+`"
 handoff_ghq_root = "`+containerGhq+`"
 handoff_session_directory = "`+notes+`"
 

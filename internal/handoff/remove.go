@@ -82,9 +82,9 @@ func (h *Handoffs) removeClone(ctx context.Context, owner repo, name string, for
 		}
 
 		if state.dirty != 0 {
-			return fmt.Errorf("%w: agent workspace has uncommitted changes; pass --force to discard them", ErrHandoff)
+			return fmt.Errorf("%w: agent clone has uncommitted changes; pass --force to discard them", ErrHandoff)
 		}
 	}
 
-	return h.runScript(ctx, "remove", rec.workspace, nil, nil, io.Discard)
+	return h.runScript(ctx, "remove", rec.clone, nil, nil, io.Discard)
 }

@@ -87,7 +87,7 @@ func (h *Handoffs) receiveBundle(ctx context.Context, owner repo, rec record) er
 		return fmt.Errorf("creating %s: %w", tmp, err)
 	}
 
-	runErr := h.runScript(ctx, "fetch", rec.workspace, []string{rec.base}, nil, out)
+	runErr := h.runScript(ctx, "fetch", rec.clone, []string{rec.base}, nil, out)
 
 	if err := out.Close(); err != nil && runErr == nil {
 		runErr = fmt.Errorf("writing %s: %w", tmp, err)

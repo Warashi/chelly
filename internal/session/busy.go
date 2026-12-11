@@ -26,7 +26,7 @@ import (
 )
 
 // ErrBusy is returned when another container still mounts a clone after the wait.
-var ErrBusy = errors.New("workspace in use by another container")
+var ErrBusy = errors.New("clone in use by another container")
 
 // Sources lists the mount sources of the running containers.
 type Sources func(ctx context.Context) ([]string, error)
@@ -44,7 +44,7 @@ func WaitUntilFree(ctx context.Context, sources Sources, targets []string, wait,
 	for {
 		mounted, err := sources(ctx)
 		if err != nil {
-			return fmt.Errorf("checking workspaces in use: %w", err)
+			return fmt.Errorf("checking clones in use: %w", err)
 		}
 
 		busy := inUse(mounted, targets)
@@ -58,7 +58,7 @@ func WaitUntilFree(ctx context.Context, sources Sources, targets []string, wait,
 
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("waiting for workspaces: %w", ctx.Err())
+			return fmt.Errorf("waiting for clones: %w", ctx.Err())
 		case <-time.After(interval):
 		}
 	}

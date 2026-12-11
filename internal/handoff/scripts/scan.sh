@@ -1,4 +1,4 @@
-# Lists the clones below a directory of the workspace root, one per line:
+# Lists the clones below a directory of the handoff root, one per line:
 # path, HEAD, branch, and the number of uncommitted changes, tab separated.
 # A directory holding .git is a clone and is not searched further, so the
 # submodules and nested repositories of a clone are not listed.
