@@ -312,6 +312,44 @@ func TestHandoffLogAndTake(t *testing.T) {
 	}
 }
 
+func TestHandoffCreate_FromPullRequest(t *testing.T) {
+	setHandoffEnv(t)
+
+	root, owner := newHandoffRepo(t)
+	t.Setenv("CHELLY_HANDOFF_ROOT", root)
+	t.Chdir(owner)
+
+	upstream := filepath.Join(t.TempDir(), "upstream")
+	gitIn(t, owner, "clone", "-q", owner, upstream)
+	gitIn(t, upstream, "commit", "-q", "--allow-empty", "-m", "pull request")
+	head := gitIn(t, upstream, "rev-parse", "HEAD")
+	gitIn(t, upstream, "update-ref", "refs/pull/7/head", head)
+
+	bin := t.TempDir()
+	script := "#!/bin/sh\nprintf '{\"headRefOid\":\"" + head + "\",\"url\":\"" + upstream + "/pull/7\"}'\n"
+
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0o700); err != nil { //nolint:gosec // test script
+		t.Fatal(err)
+	}
+
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ownerHead := gitIn(t, owner, "rev-parse", "HEAD")
+
+	if _, err := runHandoff(t, "create", "--pr", "7", "name", "HEAD"); err == nil {
+		t.Error("create --pr with COMMIT succeeded")
+	}
+
+	clone := strings.TrimSpace(mustHandoff(t, "create", "--pr", "7"))
+
+	if filepath.Base(clone) != "pr-7" || gitIn(t, clone, "rev-parse", "HEAD") != head {
+		t.Errorf("clone %s is not pr-7 at the pull request head %s", clone, head)
+	}
+
+	if got := gitIn(t, owner, "rev-parse", "HEAD"); got != ownerHead {
+		t.Errorf("owner HEAD moved to %s", got)
+	}
+}
+
 func mustHandoff(t *testing.T, args ...string) string {
 	t.Helper()
 

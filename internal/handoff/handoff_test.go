@@ -510,6 +510,37 @@ func TestTakeOnAnotherBranchKeepsTheClone(t *testing.T) {
 	}
 }
 
+func TestCreateFromPullRequestFetchesItsHeadFromItsURL(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	upstream := filepath.Join(t.TempDir(), "upstream")
+	testEnv.git(testEnv.owner, "clone", "-q", testEnv.owner, upstream)
+	head := testEnv.commit(upstream, map[string]string{"pr.txt": "pr\n"})
+	testEnv.git(upstream, "update-ref", "refs/pull/12/head", head)
+
+	fakeGH := filepath.Join(t.TempDir(), "gh")
+	script := "#!/bin/sh\n[ \"$*\" = 'pr view 12 --json headRefOid,url' ] || exit 3\n" +
+		"echo warning >&2\n" +
+		"printf '{\"headRefOid\":\"" + head + "\",\"url\":\"" + upstream + "/pull/12\"}'\n"
+
+	if err := os.WriteFile(fakeGH, []byte(script), 0o700); err != nil { //nolint:gosec // executable test script
+		t.Fatal(err)
+	}
+
+	got, err := testEnv.handoffs().FetchPullRequest(context.Background(), fakeGH, 12)
+	if err != nil || got != head {
+		t.Fatalf("FetchPullRequest = %q, %v, want %s", got, err, head)
+	}
+
+	testEnv.git(testEnv.owner, "cat-file", "-e", head+"^{commit}")
+
+	_, err = testEnv.handoffs().FetchPullRequest(context.Background(), fakeGH, 13)
+	if !errors.Is(err, handoff.ErrHandoff) {
+		t.Errorf("FetchPullRequest of a failing gh = %v, want ErrHandoff", err)
+	}
+}
+
 func TestSendDeliversOwnerRefsAndFetchChecksFromThem(t *testing.T) {
 	t.Parallel()
 

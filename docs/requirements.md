@@ -114,9 +114,11 @@ List the handoffs of the current repository: those recorded as remotes and those
 
 The default output is a table; `--json` prints an array of objects with `repo`, `owner`, `name`, `id`, `clone`, `state`, `head`, `branch`, `dirty`, `base`, and `recordedBranch`, sorted by repository and ID for `--all`.
 
-#### `chelly handoff create [NAME [COMMIT]]`
+#### `chelly handoff create [NAME [COMMIT]] [--pr NUMBER]`
 
 Clone HEAD into a new clone on the current branch (or on a branch named after the ID when HEAD is detached) and record the remote. Initialized submodules are sent at their gitlinks; uninitialized ones are skipped with a warning. With COMMIT, clone that commit without moving HEAD and without sending submodules. Prints the clone path. Fails when the remote exists, when `handoff_root` is not a directory, or outside a ghq root.
+
+With `--pr NUMBER`, for reviewing a pull request: `gh pr view` (with prompts disabled) gives its head commit and URL, `refs/pull/NUMBER/head` is fetched from the repository in that URL, which holds it even for a fork, and the head is cloned as with COMMIT. NAME defaults to `pr-NUMBER`; COMMIT and more than one repository are refused.
 
 #### `chelly handoff fetch [NAME]`
 

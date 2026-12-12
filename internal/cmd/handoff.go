@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -149,6 +150,8 @@ var (
 	errTooManyArgs        = errors.New("too many arguments")
 )
 
+const ghProgram = "gh"
+
 // runTargets runs op for each target, going on after a failure so that one
 // broken clone does not block the rest, and fails if any of them failed.
 func runTargets(
@@ -198,7 +201,10 @@ func runTargets(
 }
 
 func newHandoffCreateCommand() *cobra.Command {
-	var selected targets
+	var (
+		selected targets
+		number   int
+	)
 
 	createCmd := &cobra.Command{
 		Use:          "create [NAME [COMMIT]]",
@@ -206,6 +212,10 @@ func newHandoffCreateCommand() *cobra.Command {
 		Args:         cobra.MaximumNArgs(2), //nolint:mnd // NAME and COMMIT
 		SilenceUsage: true,
 		RunE: func(cobraCmd *cobra.Command, args []string) error {
+			if cobraCmd.Flags().Changed("pr") {
+				return createForPullRequest(cobraCmd, &selected, args, number)
+			}
+
 			list, err := selected.resolve(cobraCmd, args[:min(len(args), 1)])
 			if err != nil {
 				return err
@@ -222,9 +232,41 @@ func newHandoffCreateCommand() *cobra.Command {
 		},
 	}
 
+	createCmd.Flags().IntVar(&number, "pr", 0, "clone the head of this pull request, named pr-<number> by default")
 	selected.register(createCmd, false)
 
 	return createCmd
+}
+
+// createForPullRequest creates a clone of the head of a pull request of
+// one repository; HEAD and the branches stay as they are.
+func createForPullRequest(cobraCmd *cobra.Command, selected *targets, args []string, number int) error {
+	if len(args) > 1 || number <= 0 {
+		return fmt.Errorf("%w: --pr takes a positive number and no COMMIT", errTooManyArgs)
+	}
+
+	name := "pr-" + strconv.Itoa(number)
+	if len(args) == 1 {
+		name = args[0]
+	}
+
+	list, err := selected.resolve(cobraCmd, []string{name})
+	if err != nil {
+		return err
+	}
+
+	if len(list) > 1 {
+		return fmt.Errorf("%w: --pr needs a single repository", errTooManyArgs)
+	}
+
+	return runTargets(cobraCmd, list, func(handoffs *handoff.Handoffs, ctx context.Context, name string) error {
+		head, err := handoffs.FetchPullRequest(ctx, ghProgram, number)
+		if err != nil {
+			return fmt.Errorf("fetching pull request %d: %w", number, err)
+		}
+
+		return handoffs.Create(ctx, name, head)
+	})
 }
 
 func newHandoffFetchCommand() *cobra.Command {
