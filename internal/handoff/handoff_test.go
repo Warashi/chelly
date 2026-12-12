@@ -454,7 +454,7 @@ func TestTakeLeavesAConflictInProgress(t *testing.T) {
 	}
 }
 
-func TestTakeSomeCommitsOrOnAnotherBranchKeepsTheClone(t *testing.T) {
+func TestTakeSomeCommitsKeepsTheCloneAndSkipsThemLater(t *testing.T) {
 	t.Parallel()
 
 	testEnv := newEnv(t)
@@ -479,6 +479,19 @@ func TestTakeSomeCommitsOrOnAnotherBranchKeepsTheClone(t *testing.T) {
 	if got := testEnv.git(testEnv.clone(), "rev-parse", "HEAD"); got != agentCommits[1] {
 		t.Errorf("clone HEAD = %s, want it left at %s", got, agentCommits[1])
 	}
+
+	if err := testEnv.take(takeOptions()); err != nil {
+		t.Fatalf("Take of the rest: %v", err)
+	}
+
+	if got := testEnv.git(testEnv.owner, "rev-list", "--count", "HEAD~2.."); got != "2" ||
+		testEnv.git(testEnv.owner, "ls-tree", "--name-only", "HEAD", agentFile) == "" {
+		t.Errorf("Take of the rest left %s commits, want the taken one skipped and the other added", got)
+	}
+}
+
+func TestTakeOnAnotherBranchKeepsTheClone(t *testing.T) {
+	t.Parallel()
 
 	elsewhere := newEnv(t)
 	elsewhereCommits := elsewhere.fetchTwo()

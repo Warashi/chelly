@@ -80,8 +80,9 @@ func (h *Handoffs) Take(ctx context.Context, name string, opts TakeOptions) erro
 		return err
 	}
 
-	// --allow-empty keeps commits the agent made empty; ones that become empty still stop.
-	pick := append([]string{"cherry-pick", "--allow-empty"}, commits...)
+	// --allow-empty keeps commits the agent made empty, and --empty=drop skips
+	// those already taken, as after taking some COMMITs first.
+	pick := append([]string{"cherry-pick", "--allow-empty", "--empty=drop"}, commits...)
 	if err := owner.run(ctx, nil, io.Discard, pick...); err != nil {
 		if owner.succeeds(ctx, "rev-parse", "--verify", "--quiet", "CHERRY_PICK_HEAD") {
 			return fmt.Errorf("%w: resolve and run git cherry-pick --continue, "+

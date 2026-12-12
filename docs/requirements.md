@@ -133,7 +133,7 @@ Run `git log` on the fetched range, from `chelly-fetched-base` to the fetched re
 
 #### `chelly handoff take [NAME [COMMIT...]] [--force] [--no-update]`
 
-Cherry-pick the fetched range, or only the given COMMITs of it in history order, onto HEAD without fast-forwarding, so the commits are recreated with the owner's Git configuration, including signing. Commits the agent made empty are kept.
+Cherry-pick the fetched range, or only the given COMMITs of it in history order, onto HEAD without fast-forwarding, so the commits are recreated with the owner's Git configuration, including signing. Commits the agent made empty are kept, and commits that become empty, such as ones taken before, are skipped.
 
 - Fails without a fetched range, and unless `--force` when the fetched tip is not `chelly-checked`
 - When cherry-pick stops on a conflict, it is left in progress and the command fails, naming `git cherry-pick --continue` and `git cherry-pick --abort` followed by `send`
