@@ -41,15 +41,21 @@ func (m Model) View() tea.View {
 
 	top := []string{title, ""}
 	rows := m.rows()
-	body := m.table(rows)
+	body, current := m.table(rows), m.cursor(rows)+1
 
 	bottom := []string{"", m.status, help}
-	if m.menu != nil {
+
+	switch {
+	case m.menu != nil:
 		bottom = append([]string{""}, m.menu.lines()...)
+	case m.picker != nil:
+		top[0] = m.picker.title
+		body, current = m.picker.lines(), m.picker.cursor+1
+		bottom = []string{"", m.status, "j/k move  space mark  enter choose  esc back"}
 	}
 
 	if m.height > 0 {
-		body = window(body, m.cursor(rows)+1, m.height-len(top)-len(bottom))
+		body = window(body, current, m.height-len(top)-len(bottom))
 	}
 
 	lines := slices.Concat(top, body, bottom)

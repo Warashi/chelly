@@ -17,6 +17,7 @@ limitations under the License.
 package tui
 
 import (
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -113,6 +114,35 @@ func (c menu) lines() []string {
 	}
 
 	return append(lines, "  "+strings.Join(append(actions, "esc close"), "  "))
+}
+
+// createMenu creates clones with createArgs and name, which is asked on
+// the terminal when empty, and can start a session on them.
+func (m Model) createMenu(title, name string, createArgs []string) *menu {
+	create := func(andRun bool) func(Model, []string) (Model, tea.Cmd) {
+		return func(model Model, flags []string) (Model, tea.Cmd) {
+			return model, model.terminal(title, func(term *session) error {
+				name := name
+				if name == "" {
+					if name = term.ask("name of the handoff:"); name == "" {
+						return errDeclined
+					}
+				}
+
+				err := term.chelly("", slices.Concat([]string{handoffCommand, "create"}, createArgs, []string{name})...)
+				if err != nil || !andRun {
+					return err
+				}
+
+				return term.chelly("", slices.Concat([]string{runCommand}, flags, []string{"--handoff", name})...)
+			})
+		}
+	}
+
+	return &menu{title: title, options: m.runOptions(), actions: []menuAction{
+		{key: "c", label: "create", run: create(false)},
+		{key: "r", label: "create and run", run: create(true)},
+	}}
 }
 
 // runOptions choose the profile and the workspace of a session.

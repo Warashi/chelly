@@ -37,6 +37,8 @@ type Options struct {
 	// Repo is the repository the screen was started in, whose pull requests
 	// it lists; empty outside a repository.
 	Repo string
+	// GhqRoots hold the repositories a handoff can be created in.
+	GhqRoots []string
 	// Profiles and Workspaces are what a session can be started with,
 	// besides the default profile and no workspace.
 	Profiles   []string
@@ -70,6 +72,7 @@ type Model struct {
 	view     view
 	selected string
 	menu     *menu
+	picker   *picker
 	status   string
 	width    int
 	height   int
@@ -81,7 +84,9 @@ func New(opts Options) Model {
 		opts.Exec = tea.Exec
 	}
 
-	return Model{opts: opts, entries: nil, view: viewNames, selected: "", menu: nil, status: "", width: 0, height: 0}
+	return Model{
+		opts: opts, entries: nil, view: viewNames, selected: "", menu: nil, picker: nil, status: "", width: 0, height: 0,
+	}
 }
 
 // Init loads the clones.
@@ -106,6 +111,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.status = msg.status
 
 		return m, m.listCmd()
+	case pullsMsg:
+		return m.pickPull(msg), nil
 	case tea.KeyPressMsg:
 		return m.key(msg.String())
 	}
@@ -122,12 +129,16 @@ func (m Model) key(key string) (Model, tea.Cmd) {
 		return m.menuKey(key)
 	}
 
+	if m.picker != nil {
+		return m.pickerKey(key)
+	}
+
 	if key == "q" {
 		return m, tea.Quit
 	}
 
-	if move, ok := listKeys[key]; ok {
-		return move(m), nil
+	if run, ok := listKeys[key]; ok {
+		return run(m)
 	}
 
 	if run, ok := rowKeys[key]; ok {

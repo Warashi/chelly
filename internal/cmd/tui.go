@@ -44,6 +44,16 @@ func startRepo(ctx context.Context) string {
 	return strings.TrimSpace(string(out))
 }
 
+// ghqRoots returns the ghq roots handoff create accepts repositories under.
+func ghqRoots(ctx context.Context) []string {
+	out, err := exec.CommandContext(ctx, "git", "config", "--path", "--get-all", "ghq.root").Output()
+	if err != nil {
+		return nil
+	}
+
+	return strings.Fields(string(out))
+}
+
 func newTUICommand() *cobra.Command {
 	return &cobra.Command{
 		Use:          "tui",
@@ -71,7 +81,7 @@ func newTUICommand() *cobra.Command {
 			})
 
 			return tui.Run(cobraCmd.Context(), tui.Options{
-				Self: self, GH: ghProgram, Repo: startRepo(cobraCmd.Context()),
+				Self: self, GH: ghProgram, Repo: startRepo(cobraCmd.Context()), GhqRoots: ghqRoots(cobraCmd.Context()),
 				Profiles: profiles, Workspaces: slices.Sorted(maps.Keys(cfg.Workspaces)), Exec: nil,
 			})
 		},

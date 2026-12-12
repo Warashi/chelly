@@ -168,7 +168,7 @@ Print the NAME whose ID is ID. Fails for strings that `id` never produces (for e
 
 ### `chelly tui`
 
-A full-screen view of `handoff list --all` that runs chelly itself for each operation on the selected clone, so it adds no behavior of its own. Fails without a terminal on stdin and stdout.
+A full-screen view of `handoff list --all`, by name (operating with `--every-repo`) or, after tab, by clone (operating with `--repo`). Each operation hands the terminal to chelly itself, so whether it applies is left to chelly: `f` fetches, shows `log -p`, and offers to `take`; `l` and `t` start from log and take; `u` updates; `s` sends; `x` asks before `remove`; `r` runs `run --handoff NAME`, or `run` in the clone, with a profile and workspace chosen in a menu; `c` creates a name, asked on the terminal, in the repositories marked among those under the ghq roots of Git's `ghq.root`; `p` creates `<repository>-pr-NUMBER` from a pull request. Creating can go on to run a session. Fails without a terminal on stdin and stdout.
 
 - The list is read with `--json` from stdout only and reloaded after every operation and on `g`
 - In the clone's repository, without a terminal and with their output shown below the list: `f` fetch, `u` update, `s` send, `x` remove and `X` remove `--force` (both after confirmation); no other operation starts until one ends

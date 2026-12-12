@@ -25,13 +25,20 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// listKeys move around the list.
-var listKeys = map[string]func(Model) Model{
-	"j":    func(m Model) Model { return m.move(1) },
-	"down": func(m Model) Model { return m.move(1) },
-	"k":    func(m Model) Model { return m.move(-1) },
-	"up":   func(m Model) Model { return m.move(-1) },
-	"tab":  Model.switchView,
+// listKeys need no selected row.
+var listKeys = map[string]func(Model) (Model, tea.Cmd){
+	"j":    moveBy(1),
+	"down": moveBy(1),
+	"k":    moveBy(-1),
+	"up":   moveBy(-1),
+	//nolint:unparam // the signature of every list key
+	"tab": func(m Model) (Model, tea.Cmd) { return m.switchView(), nil },
+	"c":   Model.pickRepositories,
+	"p":   Model.listPulls,
+}
+
+func moveBy(delta int) func(Model) (Model, tea.Cmd) {
+	return func(m Model) (Model, tea.Cmd) { return m.move(delta), nil }
 }
 
 // rowKeys work on the clones of the selected row. Whether an operation
@@ -46,11 +53,11 @@ var rowKeys = map[string]func(Model, row) (Model, tea.Cmd){
 	"x": handoffOp("remove", remove),
 	//nolint:unparam // the signature of every row key
 	"r": func(model Model, selected row) (Model, tea.Cmd) {
-		model.menu = &menu{title: "run " + selected.name, options: model.runOptions(), actions: []menuAction{{
-			key: "r", label: "run",
+		model.menu = &menu{title: runCommand + " " + selected.name, options: model.runOptions(), actions: []menuAction{{
+			key: "r", label: runCommand,
 			run: func(m Model, flags []string) (Model, tea.Cmd) {
-				return m, m.terminal("run "+selected.name, func(term *session) error {
-					return term.chelly(selected.runDir, slices.Concat([]string{"run"}, flags, selected.runArgs)...)
+				return m, m.terminal(runCommand+" "+selected.name, func(term *session) error {
+					return term.chelly(selected.runDir, slices.Concat([]string{runCommand}, flags, selected.runArgs)...)
 				})
 			},
 		}}}
@@ -59,9 +66,13 @@ var rowKeys = map[string]func(Model, row) (Model, tea.Cmd){
 	},
 }
 
-const handoffCommand = "handoff"
+const (
+	handoffCommand = "handoff"
+	runCommand     = "run"
+)
 
-const help = "f fetch  l log  t take  u update  s send  x remove  r run  tab names/clones  q quit"
+const help = "f fetch  l log  t take  u update  s send  x remove  r run  c create  p pull requests  " +
+	"tab names/clones  q quit"
 
 func handoffOp(verb string, operation func(row) script) func(Model, row) (Model, tea.Cmd) {
 	return func(model Model, selected row) (Model, tea.Cmd) {

@@ -18,6 +18,7 @@ package tui_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -61,7 +62,9 @@ func newFixture(t *testing.T, names ...string) *fixture {
 	dir := t.TempDir()
 	fix := &fixture{
 		t: t, owners: nil, list: filepath.Join(dir, "list.json"), log: filepath.Join(dir, "calls"), input: "\n",
-		opts: tui.Options{Self: filepath.Join(dir, "chelly"), GH: "", Repo: "", Profiles: nil, Workspaces: nil, Exec: nil},
+		opts: tui.Options{
+			Self: filepath.Join(dir, "chelly"), GH: "", Repo: "", GhqRoots: nil, Profiles: nil, Workspaces: nil, Exec: nil,
+		},
 	}
 	fix.opts.Exec = fix.runAtOnce
 
@@ -78,8 +81,12 @@ func newFixture(t *testing.T, names ...string) *fixture {
 
 	fix.setList(names...)
 
-	if err := os.Symlink(fakeChelly, fix.opts.Self); err != nil {
-		t.Fatal(err)
+	fix.opts.GH, fix.opts.GhqRoots = filepath.Join(dir, "gh"), []string{dir}
+
+	for link, target := range map[string]string{fix.opts.Self: fakeChelly, fix.opts.GH: fakeGH} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	return fix
@@ -90,7 +97,7 @@ func newFixture(t *testing.T, names ...string) *fixture {
 // fakeChelly records its calls in the directory it is linked from, and
 // lists the clones there. It is written once before the tests: writing an
 // executable while parallel tests fork can fail its exec with ETXTBSY.
-var fakeChelly string
+var fakeChelly, fakeGH string
 
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "chelly-tui")
@@ -100,10 +107,16 @@ func TestMain(m *testing.M) {
 
 	fakeChelly = filepath.Join(dir, "chelly")
 
-	script := "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s|%s\\n' \"$PWD\" \"$*\" >> \"$d/calls\"\n" +
-		"case \"$*\" in 'handoff list --all --json') echo hook >&2; cat \"$d/list.json\" ;; *failing*) exit 3 ;; esac\n"
-	if err := os.WriteFile(fakeChelly, []byte(script), 0o700); err != nil { //nolint:gosec // an executable on purpose
-		panic(err)
+	fakeGH = filepath.Join(dir, "gh")
+
+	for path, script := range map[string]string{
+		fakeChelly: "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s|%s\\n' \"$PWD\" \"$*\" >> \"$d/calls\"\n" +
+			"case \"$*\" in 'handoff list --all --json') echo hook >&2; cat \"$d/list.json\" ;; *failing*) exit 3 ;; esac\n",
+		fakeGH: "#!/bin/sh\ncat \"$(dirname \"$0\")/pulls.json\"\n",
+	} {
+		if err := os.WriteFile(path, []byte(script), 0o700); err != nil { //nolint:gosec // an executable on purpose
+			panic(err)
+		}
 	}
 
 	code := m.Run()
@@ -216,7 +229,9 @@ func TestQuitKeys(t *testing.T) {
 	t.Parallel()
 
 	for _, key := range []tea.KeyPressMsg{letter("q"), press('c', "", tea.ModCtrl)} {
-		_, cmd := tui.New(tui.Options{Self: "", GH: "", Repo: "", Profiles: nil, Workspaces: nil, Exec: nil}).Update(key)
+		opts := tui.Options{Self: "", GH: "", Repo: "", GhqRoots: nil, Profiles: nil, Workspaces: nil, Exec: nil}
+
+		_, cmd := tui.New(opts).Update(key)
 		if cmd == nil || cmd() != tea.Quit() {
 			t.Errorf("%s did not quit", key)
 		}
@@ -337,6 +352,101 @@ func TestRunsANameAsASessionOrInOneClone(t *testing.T) {
 
 	if got := fix.calls(); got != want {
 		t.Errorf("calls = %q, want %q", got, want)
+	}
+}
+
+func TestCreatesANameInTheMarkedRepositories(t *testing.T) {
+	t.Parallel()
+
+	for key, then := range map[string]string{"c": "", "r": "|run --profile web --handoff new\n"} {
+		fix := newFixture(t, "topic")
+		fix.opts.Repo, fix.opts.Profiles, fix.input = fix.owners[0], []string{"web"}, "new\n\n"
+		model, _ := fix.start().Update(letter("c"))
+
+		if got := screen(model); !strings.Contains(got, "* "+fix.owners[0]) || strings.Contains(got, "* "+fix.owners[1]) {
+			t.Fatalf("screen = %q, want the repositories with the starting one marked", got)
+		}
+
+		for _, msg := range []tea.KeyPressMsg{
+			letter("k"), press(tea.KeySpace, "space", 0), press(tea.KeyEnter, "", 0), letter("p"),
+		} {
+			model, _ = model.Update(msg)
+		}
+
+		settle(model.Update(letter(key)))
+
+		cwd, _ := os.Getwd()
+		want := cwd + "|handoff create --repo " + fix.owners[1] + " --repo " + fix.owners[0] + " new\n"
+
+		if then != "" {
+			want += cwd + then
+		}
+
+		if got := fix.calls(); got != want {
+			t.Errorf("%s: calls = %q, want %q", key, got, want)
+		}
+	}
+}
+
+func TestCreatesAPullRequestCloneAndRunsIt(t *testing.T) {
+	t.Parallel()
+
+	fix := newFixture(t, "topic")
+	fix.opts.Repo = fix.owners[0]
+	//nolint:gosmopolitan // a title with wide characters on purpose
+	writeFile(t, filepath.Join(filepath.Dir(fix.opts.GH), "pulls.json"),
+		`[{"number":7,"title":"レビュー対象","headRefName":"feat","isDraft":true,"author":{"login":"someone"}}]`, 0o600)
+
+	model := settle(fix.start().Update(letter("p")))
+	//nolint:gosmopolitan // the title given above
+	if got := screen(model); !strings.Contains(got, "#7") || !strings.Contains(got, "レビュー対象") {
+		t.Fatalf("screen = %q, want the pull request", got)
+	}
+
+	model, _ = model.Update(press(tea.KeyEnter, "", 0))
+	settle(model.Update(letter("r")))
+
+	cwd, _ := os.Getwd()
+	want := cwd + "|handoff create --pr 7 --repo " + fix.owners[0] + " repo-pr-7\n" + cwd + "|run --handoff repo-pr-7\n"
+
+	if got := fix.calls(); got != want {
+		t.Errorf("calls = %q, want %q", got, want)
+	}
+}
+
+func TestKeepsThePickedRowAndHelpOnAShortScreen(t *testing.T) {
+	t.Parallel()
+
+	fix := newFixture(t, "topic")
+	fix.opts.Repo = fix.owners[0]
+
+	var pulls []string
+	for number := 1; number <= 30; number++ {
+		pulls = append(pulls, fmt.Sprintf(
+			`{"number":%d,"title":"t","headRefName":"b","isDraft":false,"author":{"login":"a"}}`, number,
+		))
+	}
+
+	writeFile(t, filepath.Join(filepath.Dir(fix.opts.GH), "pulls.json"), "["+strings.Join(pulls, ",")+"]", 0o600)
+
+	model, _ := fix.start().Update(tea.WindowSizeMsg{Width: 80, Height: 10})
+	model = settle(model.Update(letter("p")))
+
+	for range 40 {
+		model, _ = model.Update(press(tea.KeyDown, "", 0))
+	}
+
+	model, _ = model.Update(letter("k"))
+
+	lines := strings.Split(screen(model), "\n")
+	if len(lines) > 10 || !strings.Contains(screen(model), "> #29") || !strings.Contains(lines[len(lines)-1], "esc back") {
+		t.Errorf("screen = %q, want at most 10 lines with #29 selected and the help", screen(model))
+	}
+
+	model, _ = model.Update(press(tea.KeyEscape, "", 0))
+
+	if got := screen(model); !strings.Contains(got, "> topic") {
+		t.Errorf("screen = %q, want the list back after esc", got)
 	}
 }
 
