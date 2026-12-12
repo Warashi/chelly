@@ -42,7 +42,11 @@ func (m Model) View() tea.View {
 	top := []string{title, ""}
 	rows := m.rows()
 	body := m.table(rows)
+
 	bottom := []string{"", m.status, help}
+	if m.menu != nil {
+		bottom = append([]string{""}, m.menu.lines()...)
+	}
 
 	if m.height > 0 {
 		body = window(body, m.cursor(rows)+1, m.height-len(top)-len(bottom))

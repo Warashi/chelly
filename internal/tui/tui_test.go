@@ -61,7 +61,7 @@ func newFixture(t *testing.T, names ...string) *fixture {
 	dir := t.TempDir()
 	fix := &fixture{
 		t: t, owners: nil, list: filepath.Join(dir, "list.json"), log: filepath.Join(dir, "calls"), input: "\n",
-		opts: tui.Options{Self: filepath.Join(dir, "chelly"), GH: "", Repo: "", Exec: nil},
+		opts: tui.Options{Self: filepath.Join(dir, "chelly"), GH: "", Repo: "", Profiles: nil, Workspaces: nil, Exec: nil},
 	}
 	fix.opts.Exec = fix.runAtOnce
 
@@ -216,7 +216,7 @@ func TestQuitKeys(t *testing.T) {
 	t.Parallel()
 
 	for _, key := range []tea.KeyPressMsg{letter("q"), press('c', "", tea.ModCtrl)} {
-		_, cmd := tui.New(tui.Options{Self: "", GH: "", Repo: "", Exec: nil}).Update(key)
+		_, cmd := tui.New(tui.Options{Self: "", GH: "", Repo: "", Profiles: nil, Workspaces: nil, Exec: nil}).Update(key)
 		if cmd == nil || cmd() != tea.Quit() {
 			t.Errorf("%s did not quit", key)
 		}
@@ -313,14 +313,29 @@ func TestRunsANameAsASessionOrInOneClone(t *testing.T) {
 	t.Parallel()
 
 	fix := newFixture(t, "topic")
-	model := settle(fix.start().Update(letter("r")))
+	fix.opts.Profiles, fix.opts.Workspaces = []string{"web", "work"}, []string{"notes"}
+	model, _ := fix.start().Update(letter("r"))
+
+	if got := screen(model); !strings.Contains(got, "p --profile  [(none)] web work") {
+		t.Errorf("screen = %q, want the profiles with the default chosen", got)
+	}
+
+	for _, key := range []string{"p", "p", "w"} {
+		model, _ = model.Update(letter(key))
+	}
+
+	model = settle(model.Update(letter("r")))
 	model, _ = model.Update(tab)
+	model, _ = model.Update(letter("r"))
+	model, _ = model.Update(press(tea.KeyEscape, "", 0))
+	model, _ = model.Update(letter("r"))
 	settle(model.Update(letter("r")))
 
 	cwd, _ := os.Getwd()
 	clone := filepath.Join(filepath.Dir(fix.owners[0]), "clones", "repo", "topic")
+	want := cwd + "|run --profile work --workspace notes --handoff topic\n" + clone + "|run\n"
 
-	if got, want := fix.calls(), cwd+"|run --handoff topic\n"+clone+"|run\n"; got != want {
+	if got := fix.calls(); got != want {
 		t.Errorf("calls = %q, want %q", got, want)
 	}
 }

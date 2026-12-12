@@ -20,10 +20,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
+	"github.com/Warashi/chelly/internal/config"
 	"github.com/Warashi/chelly/internal/tui"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -57,8 +60,19 @@ func newTUICommand() *cobra.Command {
 				return fmt.Errorf("finding the chelly executable: %w", err)
 			}
 
+			cfg, err := config.LoadConfig()
+			if err != nil {
+				return fmt.Errorf("loading config: %w", err)
+			}
+
+			// The default profile is what a session starts with when none is chosen.
+			profiles := slices.DeleteFunc(slices.Sorted(maps.Keys(cfg.Profiles)), func(name string) bool {
+				return name == config.DefaultProfile
+			})
+
 			return tui.Run(cobraCmd.Context(), tui.Options{
-				Self: self, GH: ghProgram, Repo: startRepo(cobraCmd.Context()), Exec: nil,
+				Self: self, GH: ghProgram, Repo: startRepo(cobraCmd.Context()),
+				Profiles: profiles, Workspaces: slices.Sorted(maps.Keys(cfg.Workspaces)), Exec: nil,
 			})
 		},
 	}

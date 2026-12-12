@@ -19,6 +19,7 @@ package tui
 import (
 	"context"
 	"os/exec"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -43,10 +44,18 @@ var rowKeys = map[string]func(Model, row) (Model, tea.Cmd){
 	"u": handoffOp("update", func(selected row) script { return run("update", selected) }),
 	"s": handoffOp("send", func(selected row) script { return run("send", selected) }),
 	"x": handoffOp("remove", remove),
-	"r": func(m Model, selected row) (Model, tea.Cmd) {
-		return m, m.terminal("run "+selected.name, func(term *session) error {
-			return term.chelly(selected.runDir, append([]string{"run"}, selected.runArgs...)...)
-		})
+	//nolint:unparam // the signature of every row key
+	"r": func(model Model, selected row) (Model, tea.Cmd) {
+		model.menu = &menu{title: "run " + selected.name, options: model.runOptions(), actions: []menuAction{{
+			key: "r", label: "run",
+			run: func(m Model, flags []string) (Model, tea.Cmd) {
+				return m, m.terminal("run "+selected.name, func(term *session) error {
+					return term.chelly(selected.runDir, slices.Concat([]string{"run"}, flags, selected.runArgs)...)
+				})
+			},
+		}}}
+
+		return model, nil
 	},
 }
 

@@ -37,6 +37,10 @@ type Options struct {
 	// Repo is the repository the screen was started in, whose pull requests
 	// it lists; empty outside a repository.
 	Repo string
+	// Profiles and Workspaces are what a session can be started with,
+	// besides the default profile and no workspace.
+	Profiles   []string
+	Workspaces []string
 	// Exec hands the terminal to a command; nil means tea.Exec.
 	Exec func(tea.ExecCommand, tea.ExecCallback) tea.Cmd
 }
@@ -65,6 +69,7 @@ type Model struct {
 	entries  []handoff.Entry
 	view     view
 	selected string
+	menu     *menu
 	status   string
 	width    int
 	height   int
@@ -76,7 +81,7 @@ func New(opts Options) Model {
 		opts.Exec = tea.Exec
 	}
 
-	return Model{opts: opts, entries: nil, view: viewNames, selected: "", status: "", width: 0, height: 0}
+	return Model{opts: opts, entries: nil, view: viewNames, selected: "", menu: nil, status: "", width: 0, height: 0}
 }
 
 // Init loads the clones.
@@ -109,7 +114,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) key(key string) (Model, tea.Cmd) {
-	if key == "ctrl+c" || key == "q" {
+	if key == "ctrl+c" {
+		return m, tea.Quit
+	}
+
+	if m.menu != nil {
+		return m.menuKey(key)
+	}
+
+	if key == "q" {
 		return m, tea.Quit
 	}
 
