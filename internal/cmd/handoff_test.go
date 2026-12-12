@@ -274,8 +274,9 @@ pre_run = [["sh", "-c", 'echo x >> "$COUNTER"']]
 }
 
 func TestHandoffLogAndTake(t *testing.T) {
-	root, owner := newHandoffRepo(t)
 	setHandoffEnv(t)
+
+	root, owner := newHandoffRepo(t)
 	t.Setenv("CHELLY_HANDOFF_ROOT", root)
 	t.Chdir(owner)
 
