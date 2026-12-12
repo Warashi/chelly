@@ -68,8 +68,40 @@ func (h *Handoffs) FetchPullRequest(ctx context.Context, ghProgram string, numbe
 }
 
 func viewPullRequest(ctx context.Context, dir, ghProgram string, number int) (pullRequest, error) {
+	var request pullRequest
+
+	err := ghJSON(ctx, dir, ghProgram, &request, "pr", "view", strconv.Itoa(number), "--json", "headRefOid,url")
+
+	return request, err
+}
+
+// PullRequest is one open pull request as ListPullRequests reports it. Every
+// text field is written by others.
+type PullRequest struct {
+	Number  int    `json:"number"`
+	Title   string `json:"title"`
+	Branch  string `json:"headRefName"`
+	IsDraft bool   `json:"isDraft"`
+	Author  struct {
+		Login string `json:"login"`
+	} `json:"author"`
+}
+
+// ListPullRequests returns up to limit open pull requests of the repository
+// in dir.
+func ListPullRequests(ctx context.Context, dir, ghProgram string, limit int) ([]PullRequest, error) {
+	var requests []PullRequest
+
+	err := ghJSON(ctx, dir, ghProgram, &requests,
+		"pr", "list", "--limit", strconv.Itoa(limit), "--json", "number,title,author,headRefName,isDraft")
+
+	return requests, err
+}
+
+// ghJSON runs gh in dir and decodes its stdout into result.
+func ghJSON(ctx context.Context, dir, ghProgram string, result any, args ...string) error {
 	//nolint:gosec // gh with arguments chosen by this package
-	cmd := exec.CommandContext(ctx, ghProgram, "pr", "view", strconv.Itoa(number), "--json", "headRefOid,url")
+	cmd := exec.CommandContext(ctx, ghProgram, args...)
 	cmd.Dir = dir
 	// gh would otherwise wait on the terminal, for example to pick a default repository.
 	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1")
@@ -80,15 +112,15 @@ func viewPullRequest(ctx context.Context, dir, ghProgram string, number int) (pu
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
+	command := strings.Join(args[:min(len(args), 3)], " ") //nolint:mnd // gh pr <verb> [number]
+
 	if err := cmd.Run(); err != nil {
-		return pullRequest{}, fmt.Errorf("%w: gh pr view %d: %w: %s",
-			ErrHandoff, number, err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("%w: gh %s: %w: %s", ErrHandoff, command, err, strings.TrimSpace(stderr.String()))
 	}
 
-	var pr pullRequest
-	if err := json.Unmarshal(stdout.Bytes(), &pr); err != nil {
-		return pullRequest{}, fmt.Errorf("parsing gh pr view %d: %w", number, err)
+	if err := json.Unmarshal(stdout.Bytes(), result); err != nil {
+		return fmt.Errorf("parsing gh %s: %w", command, err)
 	}
 
-	return pr, nil
+	return nil
 }

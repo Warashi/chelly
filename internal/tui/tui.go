@@ -21,15 +21,22 @@ package tui
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/Warashi/chelly/internal/handoff"
 )
 
 // Options configures the screen.
 type Options struct {
 	// Self is the chelly executable the operations run.
 	Self string
+	// GH is the gh executable that lists pull requests.
+	GH string
+	// Repo is the repository the screen was started in, whose pull requests
+	// it lists; empty outside a repository.
+	Repo string
+	// Exec hands the terminal to a command; nil means tea.Exec.
+	Exec func(tea.ExecCommand, tea.ExecCallback) tea.Cmd
 }
 
 // Run shows the screen until the user quits.
@@ -42,40 +49,137 @@ func Run(ctx context.Context, opts Options) error {
 	return nil
 }
 
+// loading is what the screen shows as busy while the list is read.
+const loading = "loading"
+
+type mode int
+
+const (
+	modeList mode = iota
+	modeConfirm
+	modePulls
+)
+
 // Model is the state of the screen.
 type Model struct {
-	opts Options
+	opts       Options
+	mode       mode
+	entries    []handoff.Entry
+	cursor     int
+	pulls      []handoff.PullRequest
+	pullRepo   string
+	pullCursor int
+	confirm    confirmation
+	busy       string
+	status     string
+	output     []string
+	width      int
+	height     int
 }
 
-// New returns the screen before anything is loaded.
+// confirmation is an operation waiting for y.
+type confirmation struct {
+	prompt string
+	run    func(Model) (Model, tea.Cmd)
+}
+
+// New returns the screen, loading the clones first.
 func New(opts Options) Model {
-	return Model{opts: opts}
+	if opts.Exec == nil {
+		opts.Exec = tea.Exec
+	}
+
+	return Model{
+		opts: opts, mode: modeList, entries: nil, cursor: 0, pulls: nil, pullRepo: "", pullCursor: 0,
+		confirm: confirmation{prompt: "", run: nil}, busy: loading, status: "", output: nil, width: 0, height: 0,
+	}
 }
 
-// Init starts nothing yet.
+// Init loads the clones.
 func (m Model) Init() tea.Cmd {
-	return nil
+	return m.listCmd()
 }
 
 // Update handles one message.
 //
 //nolint:ireturn // bubbletea requires tea.Model
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if key, ok := msg.(tea.KeyPressMsg); ok && (key.String() == "q" || key.String() == "ctrl+c") {
-		return m, tea.Quit
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+	case listedMsg:
+		m.busy = ""
+		if msg.err != nil {
+			m.status = "list failed: " + msg.err.Error()
+		} else {
+			m.entries = msg.entries
+			m.cursor = max(0, min(m.cursor, len(m.entries)-1))
+		}
+	case finishedMsg:
+		m.busy, m.status, m.output = "", result(msg.title, msg.err), msg.output
+		m.busy = loading
+
+		return m, m.listCmd()
+	case pullsMsg:
+		m.busy = ""
+		if msg.err != nil {
+			m.status = "pull requests failed: " + msg.err.Error()
+		} else {
+			m.mode, m.pulls, m.pullRepo, m.pullCursor = modePulls, msg.pulls, msg.repo, 0
+		}
+	case tea.KeyPressMsg:
+		return m.key(msg.String())
 	}
 
 	return m, nil
 }
 
-// View draws the screen.
-func (m Model) View() tea.View {
-	var screen strings.Builder
+func result(title string, err error) string {
+	if err != nil {
+		return title + ": " + err.Error()
+	}
 
-	screen.WriteString("chelly handoffs\n\nq quit\n")
+	return title + ": done"
+}
 
-	view := tea.NewView(screen.String())
-	view.AltScreen = true
+func (m Model) key(key string) (Model, tea.Cmd) {
+	if key == "ctrl+c" {
+		return m, tea.Quit
+	}
 
-	return view
+	switch m.mode {
+	case modeConfirm:
+		m.mode = modeList
+		if key == "y" {
+			return m.confirm.run(m)
+		}
+
+		m.status = "cancelled"
+
+		return m, nil
+	case modePulls:
+		return m.pullKey(key)
+	case modeList:
+	}
+
+	action, ok := listKeys[key]
+	if !ok {
+		return m, nil
+	}
+
+	if m.busy != "" && !action.whileBusy {
+		m.status = "wait for " + m.busy
+
+		return m, nil
+	}
+
+	return action.run(m)
+}
+
+func (m Model) selected() (handoff.Entry, bool) {
+	if m.cursor < 0 || m.cursor >= len(m.entries) {
+		return handoff.Entry{}, false //nolint:exhaustruct // no entry
+	}
+
+	return m.entries[m.cursor], true
 }

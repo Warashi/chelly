@@ -166,6 +166,17 @@ Print the ID of NAME. Works outside a repository.
 
 Print the NAME whose ID is ID. Fails for strings that `id` never produces (for example `x-6d61696e`, because the ID of `main` is `main`).
 
+### `chelly tui`
+
+A full-screen view of `handoff list --all` that runs chelly itself for each operation on the selected clone, so it adds no behavior of its own. Fails without a terminal on stdin and stdout.
+
+- The list is read with `--json` from stdout only and reloaded after every operation and on `g`
+- In the clone's repository, without a terminal and with their output shown below the list: `f` fetch, `u` update, `s` send, `x` remove and `X` remove `--force` (both after confirmation); no other operation starts until one ends
+- With the terminal, waiting for Enter afterwards when they fail: `l` log in the repository, `r` run in the clone, `R` `run --handoff NAME`
+- `t` take and `T` take `--force` ask first, naming the branch and repository the commits go onto, and wait for Enter afterwards
+- `p` lists the open pull requests of the repository the view started in, or else of the selected clone's repository, with `gh pr list`; Enter runs `handoff create --pr NUMBER` there
+- Names, branches, titles, and output are drawn without control characters and cut to the terminal width
+
 ## Configuration
 
 Config file: `$XDG_CONFIG_HOME/chelly/config.toml` (default: `$HOME/.config/chelly/config.toml`)

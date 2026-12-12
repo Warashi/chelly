@@ -17,9 +17,12 @@ limitations under the License.
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"strings"
 
 	"github.com/Warashi/chelly/internal/tui"
 	"github.com/spf13/cobra"
@@ -27,6 +30,16 @@ import (
 )
 
 var errNoTerminal = errors.New("tui needs a terminal on stdin and stdout")
+
+// startRepo returns the repository the screen starts in, or "" outside one.
+func startRepo(ctx context.Context) string {
+	out, err := exec.CommandContext(ctx, "git", "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return ""
+	}
+
+	return strings.TrimSpace(string(out))
+}
 
 func newTUICommand() *cobra.Command {
 	return &cobra.Command{
@@ -44,7 +57,9 @@ func newTUICommand() *cobra.Command {
 				return fmt.Errorf("finding the chelly executable: %w", err)
 			}
 
-			return tui.Run(cobraCmd.Context(), tui.Options{Self: self})
+			return tui.Run(cobraCmd.Context(), tui.Options{
+				Self: self, GH: ghProgram, Repo: startRepo(cobraCmd.Context()), Exec: nil,
+			})
 		},
 	}
 }
