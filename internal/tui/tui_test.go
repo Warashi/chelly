@@ -18,6 +18,7 @@ package tui_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -236,5 +237,43 @@ func TestCreatesACloneFromAPullRequest(t *testing.T) {
 
 	if want := fix.owner + "|handoff create --pr 7\n"; !strings.Contains(fix.calls(), want) {
 		t.Errorf("calls = %q, want %q", fix.calls(), want)
+	}
+}
+
+func TestKeepsTheSelectedRowAndHelpOnAShortScreen(t *testing.T) {
+	t.Parallel()
+
+	fix := newFixture(t, "topic")
+	fix.opts.Repo = fix.owner
+	fix.opts.GH = filepath.Join(t.TempDir(), "gh")
+
+	var pulls []string
+	for number := 1; number <= 30; number++ {
+		pulls = append(pulls, fmt.Sprintf(
+			`{"number":%d,"title":"t","headRefName":"b","isDraft":false,"author":{"login":"a"}}`, number,
+		))
+	}
+
+	writeFile(t, fix.opts.GH, "#!/bin/sh\necho '["+strings.Join(pulls, ",")+"]'\n", 0o700)
+
+	model, _ := fix.start().Update(tea.WindowSizeMsg{Width: 80, Height: 10})
+	model = settle(model.Update(letter("p")))
+
+	for range 40 {
+		model, _ = model.Update(press(tea.KeyDown, "", 0))
+	}
+
+	model, _ = model.Update(letter("k"))
+
+	lines := strings.Split(screen(model), "\n")
+	if len(lines) > 10 || !strings.Contains(screen(model), "> #29") || !strings.Contains(lines[len(lines)-1], "esc back") {
+		t.Errorf("screen = %q, want at most 10 lines with #29 selected and the help", screen(model))
+	}
+
+	model, _ = model.Update(press(tea.KeyUp, "", 0))
+	model, _ = model.Update(press(tea.KeyEscape, "", 0))
+
+	if got := screen(model); !strings.Contains(got, "> example.com/o/repo") {
+		t.Errorf("screen = %q, want the list back after esc", got)
 	}
 }

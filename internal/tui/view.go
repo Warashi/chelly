@@ -17,6 +17,7 @@ limitations under the License.
 package tui
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -26,42 +27,44 @@ import (
 )
 
 const (
-	columnGap  = 2
-	shortHead  = 12
-	minOutput  = 3
-	frameLines = 6
+	columnGap = 2
+	shortHead = 12
+	minOutput = 3
+	minTable  = 2
 )
 
-// View draws the screen.
+// View draws the screen. With a known height, the table scrolls to keep
+// the selected row, and the prompt, status, and help stay on screen.
 func (m Model) View() tea.View {
-	var lines []string
-
 	title := "chelly handoffs"
 	if m.busy != "" {
 		title += "  [" + m.busy + "…]"
 	}
 
-	lines = append(lines, title, "")
+	top := []string{title, ""}
+	body, current := m.entryRows(), m.cursor+1
 
-	switch m.mode {
-	case modePulls:
-		lines = append(lines, "pull requests of "+m.pullRepo)
-		lines = append(lines, m.pullRows()...)
-	case modeList, modeConfirm:
-		lines = append(lines, m.entryRows()...)
+	if m.mode == modePulls {
+		top = append(top, "pull requests of "+m.pullRepo)
+		body, current = m.pullRows(), m.pullCursor+1
 	}
 
-	lines = append(lines, "")
-
+	bottom := []string{""}
 	if m.mode == modeConfirm {
-		lines = append(lines, m.confirm.prompt)
+		bottom = append(bottom, m.confirm.prompt)
 	} else if m.status != "" {
-		lines = append(lines, m.status)
+		bottom = append(bottom, m.status)
 	}
 
-	lines = append(lines, m.outputTail(len(lines))...)
-	lines = append(lines, "", m.help())
+	output, help := m.output, []string{"", m.help()}
 
+	if m.height > 0 {
+		room := m.height - len(top) - len(bottom) - len(help)
+		output = output[len(output)-min(len(output), max(minOutput, room-len(body))):]
+		body = window(body, current, room-len(output))
+	}
+
+	lines := slices.Concat(top, body, bottom, output, help)
 	for i, line := range lines {
 		lines[i] = m.fit(line)
 	}
@@ -70,6 +73,19 @@ func (m Model) View() tea.View {
 	view.AltScreen = true
 
 	return view
+}
+
+// window keeps the header line and the rows around current that fit in room.
+func window(lines []string, current, room int) []string {
+	room = max(room, minTable)
+	if len(lines) <= room {
+		return lines
+	}
+
+	rows := room - 1
+	start := min(max(1, current-rows+1), len(lines)-rows)
+
+	return append([]string{lines[0]}, lines[start:start+rows]...)
 }
 
 func (m Model) entryRows() []string {
@@ -137,16 +153,6 @@ func table(rows [][]string, current int) []string {
 	}
 
 	return lines
-}
-
-// outputTail keeps the end of the last command's output that fits.
-func (m Model) outputTail(used int) []string {
-	room := len(m.output)
-	if m.height > 0 {
-		room = max(minOutput, m.height-used-frameLines)
-	}
-
-	return m.output[max(0, len(m.output)-room):]
 }
 
 func (m Model) help() string {

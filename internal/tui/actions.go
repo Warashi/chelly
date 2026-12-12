@@ -47,7 +47,7 @@ var listKeys = map[string]action{
 	"f":    {help: "fetch", whileBusy: false, run: ownerOp("fetch")},
 	"u":    {help: "update", whileBusy: false, run: ownerOp("update")},
 	"s":    {help: "send", whileBusy: false, run: ownerOp("send")},
-	"l":    {help: "log", whileBusy: false, run: Model.log},
+	"l":    {help: "log -p", whileBusy: false, run: Model.log},
 	"t":    {help: "take", whileBusy: false, run: takeOp(false)},
 	"T":    {help: "take --force", whileBusy: false, run: takeOp(true)},
 	"x":    {help: "remove", whileBusy: false, run: removeOp(false)},
@@ -94,7 +94,8 @@ func ownerOp(verb string) func(Model) (Model, tea.Cmd) {
 
 func (m Model) log() (Model, tea.Cmd) {
 	return withOwner(func(m Model, entry handoff.Entry) (Model, tea.Cmd) {
-		return m, m.terminal("log "+entry.Name, entry.Owner, pauseOnFailure, "handoff", "log", entry.Name)
+		// A pager that exits on a short log would return at once, so it always waits.
+		return m, m.terminal("log "+entry.Name, entry.Owner, pauseAlways, "handoff", "log", entry.Name, "-p")
 	})(m)
 }
 

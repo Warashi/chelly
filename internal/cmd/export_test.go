@@ -40,3 +40,6 @@ func SetBusyWait(t *testing.T, wait time.Duration) {
 
 	t.Cleanup(func() { busyWait = previous })
 }
+
+// ErrNoTerminal is returned by tui without a terminal.
+var ErrNoTerminal = errNoTerminal

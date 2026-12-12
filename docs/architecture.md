@@ -18,6 +18,7 @@ The implementation is split by feature under `internal`:
 | `internal/handoff`   | Handoff names and IDs, and moving history to and from agent clones |
 | `internal/ignorecheck` | Rejecting commits that start tracking paths the owner's trusted ignore rules exclude |
 | `internal/session`   | Clones `run --handoff` mounts, session names, and waiting until no other container uses the clones |
+| `internal/tui`       | The full-screen view of `chelly tui`, which runs chelly itself for each operation |
 
 ## Config loading
 
