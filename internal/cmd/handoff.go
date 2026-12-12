@@ -250,19 +250,12 @@ func newHandoffFetchCommand() *cobra.Command {
 }
 
 func newHandoffLogCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:          "log [NAME] [-- GIT-LOG-ARGS...]",
+	logCmd := &cobra.Command{
+		Use:          "log [NAME [GIT-LOG-ARGS...]]",
 		Short:        "Show the fetched commits with git log",
 		SilenceUsage: true,
 		RunE: func(cobraCmd *cobra.Command, args []string) error {
-			names, logArgs := args, []string(nil)
-			if dash := cobraCmd.ArgsLenAtDash(); dash >= 0 {
-				names, logArgs = args[:dash], args[dash:]
-			}
-
-			if len(names) > 1 {
-				return fmt.Errorf("%w: pass git log arguments after --", errTooManyArgs)
-			}
+			names, logArgs := splitLogArgs(cobraCmd, args)
 
 			handoffs, err := newHandoffs(cobraCmd, "", false)
 			if err != nil {
@@ -288,6 +281,31 @@ func newHandoffLogCommand() *cobra.Command {
 			return nil
 		},
 	}
+
+	// Arguments after NAME belong to git log, flags included.
+	logCmd.Flags().SetInterspersed(false)
+
+	return logCmd
+}
+
+// splitLogArgs separates NAME from the git log arguments. Without
+// interspersed flags, a -- after NAME reaches args as is and is dropped,
+// while one before any argument is consumed by the flag parser.
+func splitLogArgs(cobraCmd *cobra.Command, args []string) ([]string, []string) {
+	if dash := cobraCmd.ArgsLenAtDash(); dash >= 0 {
+		return args[:dash], args[dash:]
+	}
+
+	if len(args) == 0 {
+		return nil, nil
+	}
+
+	logArgs := args[1:]
+	if len(logArgs) > 0 && logArgs[0] == "--" {
+		logArgs = logArgs[1:]
+	}
+
+	return args[:1], logArgs
 }
 
 func newHandoffTakeCommand() *cobra.Command {

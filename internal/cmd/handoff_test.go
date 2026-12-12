@@ -35,6 +35,7 @@ import (
 // execAfterImage is a fake runtime body: it reports the image as present and
 // runs the command after the image name on the host.
 const (
+	topicName  = "topic"
 	ownerName  = "Owner"
 	ownerEmail = "owner@example.invalid"
 )
@@ -280,27 +281,34 @@ func TestHandoffLogAndTake(t *testing.T) {
 	t.Setenv("CHELLY_HANDOFF_ROOT", root)
 	t.Chdir(owner)
 
-	if out, err := runHandoff(t, "create", "topic"); err != nil {
+	if out, err := runHandoff(t, "create", topicName); err != nil {
 		t.Fatalf("create: %v\n%s", err, out)
 	}
 
-	clone := strings.TrimSpace(mustHandoff(t, "where")) + "/topic"
+	clone := strings.TrimSpace(mustHandoff(t, "where")) + "/" + topicName
+
+	// The agent commit sits right on the owner's HEAD, where a fast-forward
+	// would keep the agent's committer and the missing signature.
+	t.Setenv("GIT_COMMITTER_NAME", "Agent")
 	gitIn(t, clone, "commit", "-q", "--allow-empty", "-m", "agent work")
+	t.Setenv("GIT_COMMITTER_NAME", ownerName)
 
-	mustHandoff(t, "fetch", "topic")
+	mustHandoff(t, "fetch", topicName)
 
-	if got := mustHandoff(t, "log", "topic", "--", "--format=%s"); got != "agent work\n" {
-		t.Errorf("log = %q, want the fetched commit subject", got)
+	for _, args := range [][]string{{topicName, "--format=%s"}, {topicName, "--", "--format=%s"}} {
+		if got := mustHandoff(t, append([]string{"log"}, args...)...); got != "agent work\n" {
+			t.Errorf("log %v = %q, want the fetched commit subject", args, got)
+		}
 	}
 
-	if _, err := runHandoff(t, "take", "topic", "HEAD", "--repo", owner, "--repo", owner); err == nil {
+	if _, err := runHandoff(t, "take", topicName, "HEAD", "--repo", owner, "--repo", owner); err == nil {
 		t.Error("take with COMMIT in two repositories succeeded")
 	}
 
-	mustHandoff(t, "take", "topic")
+	mustHandoff(t, "take", topicName)
 
-	if got := gitIn(t, owner, "log", "-1", "--format=%s"); got != "agent work" {
-		t.Errorf("owner HEAD = %q, want the taken commit", got)
+	if got := gitIn(t, owner, "log", "-1", "--format=%s %cn"); got != "agent work "+ownerName {
+		t.Errorf("owner HEAD = %q, want the taken commit recreated by the owner", got)
 	}
 }
 

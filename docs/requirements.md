@@ -127,9 +127,9 @@ Collect the commits between the base and the clone's HEAD, whichever branch the 
 - Each path a commit adds, including paths removed again later, is matched against the base's `.gitignore` files and the owner's global and info excludes; matches are printed as `ignored addition: …` lines and the command exits non-zero with the commits fetched for review
 - A tip that passes is recorded as `chelly-checked`; a failing check removes the record
 
-#### `chelly handoff log [NAME] [-- GIT-LOG-ARGS...]`
+#### `chelly handoff log [NAME [GIT-LOG-ARGS...]]`
 
-Run `git log` on the fetched range, from `chelly-fetched-base` to the fetched ref, with the arguments after `--` and the terminal, pager, and colors of the owner.
+Run `git log` on the fetched range, from `chelly-fetched-base` to the fetched ref, with the arguments after NAME (flags included, an optional `--` before them dropped) and the terminal, pager, and colors of the owner.
 
 #### `chelly handoff take [NAME [COMMIT...]] [--force] [--no-update]`
 
