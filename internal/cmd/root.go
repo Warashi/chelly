@@ -36,6 +36,7 @@ and provides commands to run tools inside that container.`,
 	rootCmd.AddCommand(newRunCommand())
 	rootCmd.AddCommand(newConfigCommand())
 	rootCmd.AddCommand(newHandoffCommand())
+	rootCmd.AddCommand(newTUICommand())
 
 	return rootCmd
 }
