@@ -25,7 +25,6 @@ import (
 	"os"
 	"os/exec"
 	"slices"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -232,7 +231,7 @@ func newHandoffCreateCommand() *cobra.Command {
 		},
 	}
 
-	createCmd.Flags().IntVar(&number, "pr", 0, "clone the head of this pull request, named pr-<number> by default")
+	createCmd.Flags().IntVar(&number, "pr", 0, "clone the head of this pull request, named <repo>-pr-<number> by default")
 	selected.register(createCmd, false)
 
 	return createCmd
@@ -245,12 +244,7 @@ func createForPullRequest(cobraCmd *cobra.Command, selected *targets, args []str
 		return fmt.Errorf("%w: --pr takes a positive number and no COMMIT", errTooManyArgs)
 	}
 
-	name := "pr-" + strconv.Itoa(number)
-	if len(args) == 1 {
-		name = args[0]
-	}
-
-	list, err := selected.resolve(cobraCmd, []string{name})
+	list, err := selected.resolve(cobraCmd, args)
 	if err != nil {
 		return err
 	}
@@ -260,9 +254,13 @@ func createForPullRequest(cobraCmd *cobra.Command, selected *targets, args []str
 	}
 
 	return runTargets(cobraCmd, list, func(handoffs *handoff.Handoffs, ctx context.Context, name string) error {
-		head, err := handoffs.FetchPullRequest(ctx, ghProgram, number)
+		head, prName, err := handoffs.FetchPullRequest(ctx, ghProgram, number)
 		if err != nil {
 			return fmt.Errorf("fetching pull request %d: %w", number, err)
+		}
+
+		if name == "" {
+			name = prName
 		}
 
 		return handoffs.Create(ctx, name, head)

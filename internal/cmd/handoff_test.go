@@ -341,8 +341,8 @@ func TestHandoffCreate_FromPullRequest(t *testing.T) {
 
 	clone := strings.TrimSpace(mustHandoff(t, "create", "--pr", "7"))
 
-	if filepath.Base(clone) != "pr-7" || gitIn(t, clone, "rev-parse", "HEAD") != head {
-		t.Errorf("clone %s is not pr-7 at the pull request head %s", clone, head)
+	if filepath.Base(clone) != "upstream-pr-7" || gitIn(t, clone, "rev-parse", "HEAD") != head {
+		t.Errorf("clone %s is not upstream-pr-7 at the pull request head %s", clone, head)
 	}
 
 	if got := gitIn(t, owner, "rev-parse", "HEAD"); got != ownerHead {

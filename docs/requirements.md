@@ -118,7 +118,7 @@ The default output is a table; `--json` prints an array of objects with `repo`, 
 
 Clone HEAD into a new clone on the current branch (or on a branch named after the ID when HEAD is detached) and record the remote. Initialized submodules are sent at their gitlinks; uninitialized ones are skipped with a warning. With COMMIT, clone that commit without moving HEAD and without sending submodules. Prints the clone path. Fails when the remote exists, when `handoff_root` is not a directory, or outside a ghq root.
 
-With `--pr NUMBER`, for reviewing a pull request: `gh pr view` (with prompts disabled) gives its head commit and URL, `refs/pull/NUMBER/head` is fetched from the repository in that URL, which holds it even for a fork, and the head is cloned as with COMMIT. NAME defaults to `pr-NUMBER`; COMMIT and more than one repository are refused.
+With `--pr NUMBER`, for reviewing a pull request: `gh pr view` (with prompts disabled) gives its head commit and URL, `refs/pull/NUMBER/head` is fetched from the repository in that URL, which holds it even for a fork, and the head is cloned as with COMMIT. NAME defaults to `<repository>-pr-NUMBER`, with the repository name from that URL, so that `run --handoff` does not gather pull requests of other repositories with the same number; COMMIT and more than one repository are refused.
 
 #### `chelly handoff fetch [NAME]`
 

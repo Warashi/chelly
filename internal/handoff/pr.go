@@ -24,6 +24,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"strconv"
 	"strings"
 )
@@ -35,31 +36,35 @@ type pullRequest struct {
 }
 
 // FetchPullRequest fetches the head of pull request number into the owner's
-// repository and returns its commit, for Create. The head is fetched from
+// repository and returns its commit, for Create, and the default handoff
+// name, <repository>-pr-<number>: the same number names pull requests of
+// other repositories, which run --handoff would otherwise gather together. The head is fetched from
 // refs/pull/<number>/head of the repository in the pull request's own URL,
 // which holds it even for a fork, so no remote of the owner is relied on.
-func (h *Handoffs) FetchPullRequest(ctx context.Context, ghProgram string, number int) (string, error) {
+func (h *Handoffs) FetchPullRequest(ctx context.Context, ghProgram string, number int) (string, string, error) {
 	owner, err := h.open(ctx)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	request, err := viewPullRequest(ctx, owner.dir, ghProgram, number)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	base, ok := strings.CutSuffix(request.URL, "/pull/"+strconv.Itoa(number))
 	if !ok || base == "" || request.HeadRefOid == "" {
-		return "", fmt.Errorf("%w: unexpected pull request %s at %q", ErrHandoff, request.HeadRefOid, request.URL)
+		return "", "", fmt.Errorf("%w: unexpected pull request %s at %q", ErrHandoff, request.HeadRefOid, request.URL)
 	}
+
+	name := strings.TrimSuffix(path.Base(base), ".git") + "-pr-" + strconv.Itoa(number)
 
 	refspec := "refs/pull/" + strconv.Itoa(number) + "/head"
 	if err := owner.run(ctx, nil, io.Discard, "fetch", "--quiet", "--no-tags", base, refspec); err != nil {
-		return "", err
+		return "", "", err
 	}
 
-	return request.HeadRefOid, nil
+	return request.HeadRefOid, name, nil
 }
 
 func viewPullRequest(ctx context.Context, dir, ghProgram string, number int) (pullRequest, error) {

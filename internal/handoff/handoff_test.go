@@ -528,14 +528,14 @@ func TestCreateFromPullRequestFetchesItsHeadFromItsURL(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := testEnv.handoffs().FetchPullRequest(context.Background(), fakeGH, 12)
-	if err != nil || got != head {
-		t.Fatalf("FetchPullRequest = %q, %v, want %s", got, err, head)
+	got, name, err := testEnv.handoffs().FetchPullRequest(context.Background(), fakeGH, 12)
+	if err != nil || got != head || name != "upstream-pr-12" {
+		t.Fatalf("FetchPullRequest = %q, %q, %v, want %s named upstream-pr-12", got, name, err, head)
 	}
 
 	testEnv.git(testEnv.owner, "cat-file", "-e", head+"^{commit}")
 
-	_, err = testEnv.handoffs().FetchPullRequest(context.Background(), fakeGH, 13)
+	_, _, err = testEnv.handoffs().FetchPullRequest(context.Background(), fakeGH, 13)
 	if !errors.Is(err, handoff.ErrHandoff) {
 		t.Errorf("FetchPullRequest of a failing gh = %v, want ErrHandoff", err)
 	}
