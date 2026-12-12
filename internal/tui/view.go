@@ -63,9 +63,18 @@ func (m Model) View() tea.View {
 		body = window(body, current, m.height-len(top)-len(bottom))
 	}
 
+	// The table marks the selected row with "> " and no other line of it
+	// starts so; the mark stays for terminals without reverse video.
+	selected := slices.IndexFunc(body, func(line string) bool { return strings.HasPrefix(line, "> ") })
+
 	lines := slices.Concat(top, body, bottom)
 	for i, line := range lines {
 		lines[i] = m.fit(line)
+	}
+
+	if selected >= 0 {
+		line := &lines[len(top)+selected]
+		*line = "\x1b[7m" + runewidth.FillRight(*line, m.width) + "\x1b[m"
 	}
 
 	view := tea.NewView(strings.Join(lines, "\n"))

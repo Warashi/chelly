@@ -551,8 +551,34 @@ func TestCleansAndCutsWhatItDraws(t *testing.T) {
 	model, _ := fix.start().Update(tea.WindowSizeMsg{Width: 20, Height: 10})
 
 	for line := range strings.SplitSeq(screen(model), "\n") {
+		line = strings.TrimSuffix(strings.TrimPrefix(line, reverse), resetStyle)
 		if strings.ContainsRune(line, 0x1b) || runewidth.StringWidth(line) > 20 {
 			t.Errorf("line %q has a control character or is wider than 20", line)
+		}
+	}
+}
+
+const (
+	reverse    = "\x1b[7m"
+	resetStyle = "\x1b[m"
+)
+
+func TestHighlightsOnlyTheSelectedRowAcrossTheWidth(t *testing.T) {
+	t.Parallel()
+
+	fix := newFixture(t, "alpha", "topic")
+	model, _ := fix.start().Update(tea.WindowSizeMsg{Width: 40, Height: 20})
+	model, _ = model.Update(letter("j"))
+
+	got := screen(model)
+	if strings.Count(got, reverse) != 1 || !strings.Contains(got, reverse+"> topic") {
+		t.Fatalf("screen = %q, want only the topic row highlighted", got)
+	}
+
+	for line := range strings.SplitSeq(got, "\n") {
+		highlighted, ok := strings.CutPrefix(line, reverse)
+		if ok && runewidth.StringWidth(strings.TrimSuffix(highlighted, resetStyle)) != 40 {
+			t.Errorf("highlighted line %q does not fill the width", line)
 		}
 	}
 }
