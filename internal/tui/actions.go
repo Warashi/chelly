@@ -26,20 +26,13 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// listKeys need no selected row.
-var listKeys = map[string]func(Model) (Model, tea.Cmd){
-	"j":    moveBy(1),
-	"down": moveBy(1),
-	"k":    moveBy(-1),
-	"up":   moveBy(-1),
-	//nolint:unparam // the signature of every list key
-	"tab": func(m Model) (Model, tea.Cmd) { return m.switchView(), nil },
-	"c":   Model.pickRepositories,
-	"p":   Model.listPulls,
-}
-
-func moveBy(delta int) func(Model) (Model, tea.Cmd) {
-	return func(m Model) (Model, tea.Cmd) { return m.move(delta), nil }
+// listKeys move around the views.
+var listKeys = map[string]func(Model) Model{
+	"j":    func(m Model) Model { return m.move(1) },
+	"down": func(m Model) Model { return m.move(1) },
+	"k":    func(m Model) Model { return m.move(-1) },
+	"up":   func(m Model) Model { return m.move(-1) },
+	"tab":  Model.switchView,
 }
 
 // rowKeys work on the clones of the selected row. Whether an operation
@@ -74,8 +67,10 @@ const (
 	runCommand     = "run"
 )
 
-const help = "f fetch  l log  t take  u update  s send  x remove  r run  c create  p pull requests  " +
-	"tab names/clones  q quit"
+const (
+	help     = "f fetch  l log  t take  u update  s send  x remove  r run  tab next view  q quit"
+	repoHelp = "space mark  c create  p pull requests  tab next view  q quit"
+)
 
 func handoffOp(verb string, operation func(row) script) func(Model, row) (Model, tea.Cmd) {
 	return func(model Model, selected row) (Model, tea.Cmd) {

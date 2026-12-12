@@ -34,16 +34,21 @@ const (
 // View draws the screen. With a known height, the table scrolls to keep
 // the selected row, and the status and help stay on screen.
 func (m Model) View() tea.View {
-	title := "chelly handoffs by name"
-	if m.view == viewClones {
-		title = "chelly handoff clones"
+	title, header, bottomHelp := "chelly handoffs by name", []string{"NAME", "STATE", "REPOSITORIES"}, help
+
+	switch m.view {
+	case viewClones:
+		title, header = "chelly handoff clones", []string{"REPO", "NAME", "STATE", "HEAD", "BRANCH"}
+	case viewRepos:
+		title, header, bottomHelp = "repositories under the ghq roots", []string{"  REPOSITORY", "HANDOFFS"}, repoHelp
+	case viewNames:
 	}
 
 	top := []string{title, ""}
 	rows := m.rows()
-	body, current := m.table(rows), m.cursor(rows)+1
+	body, current := m.table(header, rows), m.cursor(rows)+1
 
-	bottom := []string{"", m.status, help}
+	bottom := []string{"", m.status, bottomHelp}
 
 	switch {
 	case m.menu != nil:
@@ -51,7 +56,7 @@ func (m Model) View() tea.View {
 	case m.picker != nil:
 		top[0] = m.picker.title
 		body, current = m.picker.lines(), m.picker.cursor+1
-		bottom = []string{"", m.status, "j/k move  space mark  enter choose  esc back"}
+		bottom = []string{"", m.status, "j/k move  enter choose  esc back"}
 	}
 
 	if m.height > 0 {
@@ -69,7 +74,7 @@ func (m Model) View() tea.View {
 	return view
 }
 
-func (m Model) table(rows []row) []string {
+func (m Model) table(header []string, rows []row) []string {
 	switch {
 	case m.entries == nil:
 		return []string{"loading"}
@@ -77,11 +82,7 @@ func (m Model) table(rows []row) []string {
 		return []string{"no clones"}
 	}
 
-	cells := [][]string{{"NAME", "STATE", "REPOSITORIES"}}
-	if m.view == viewClones {
-		cells = [][]string{{"REPO", "NAME", "STATE", "HEAD", "BRANCH"}}
-	}
-
+	cells := [][]string{header}
 	for _, r := range rows {
 		cells = append(cells, r.cells)
 	}

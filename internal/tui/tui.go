@@ -62,6 +62,7 @@ type view int
 const (
 	viewNames view = iota
 	viewClones
+	viewRepos
 )
 
 // Model is the state of the screen. The selection is the key of a row, not
@@ -69,6 +70,8 @@ const (
 type Model struct {
 	opts     Options
 	entries  []handoff.Entry
+	repos    []string
+	marked   []string
 	view     view
 	selected string
 	menu     *menu
@@ -85,13 +88,14 @@ func New(opts Options) Model {
 	}
 
 	return Model{
-		opts: opts, entries: nil, view: viewNames, selected: "", menu: nil, picker: nil, status: "", width: 0, height: 0,
+		opts: opts, entries: nil, repos: nil, marked: nil, view: viewNames, selected: "", menu: nil, picker: nil,
+		status: "", width: 0, height: 0,
 	}
 }
 
-// Init loads the clones.
+// Init loads the clones and the repositories.
 func (m Model) Init() tea.Cmd {
-	return m.listCmd()
+	return tea.Batch(m.listCmd(), m.reposCmd())
 }
 
 // Update handles one message.
@@ -111,6 +115,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.status = msg.status
 
 		return m, m.listCmd()
+	case reposMsg:
+		m.repos = msg.repos
 	case pullsMsg:
 		return m.pickPull(msg), nil
 	case tea.KeyPressMsg:
@@ -137,11 +143,16 @@ func (m Model) key(key string) (Model, tea.Cmd) {
 		return m, tea.Quit
 	}
 
-	if run, ok := listKeys[key]; ok {
-		return run(m)
+	if move, ok := listKeys[key]; ok {
+		return move(m), nil
 	}
 
-	if run, ok := rowKeys[key]; ok {
+	keys := rowKeys
+	if m.view == viewRepos {
+		keys = repoKeys
+	}
+
+	if run, ok := keys[key]; ok {
 		current, ok := m.current()
 		if !ok {
 			m.status = "no clone selected"
@@ -175,8 +186,12 @@ type row struct {
 // rows returns the rows of the view: one per name, standing for its clones
 // in every repository, or one per clone.
 func (m Model) rows() []row {
-	if m.view == viewClones {
+	switch m.view {
+	case viewClones:
 		return m.cloneRows()
+	case viewRepos:
+		return m.repoRows()
+	case viewNames:
 	}
 
 	return m.nameRows()
@@ -283,22 +298,26 @@ func (m Model) move(delta int) Model {
 	return m
 }
 
-// switchView keeps the selection on what the selected row stands for.
+// switchView goes from names to clones, keeping the selection on the
+// name, then to the repositories, starting at the one the screen started
+// in, and back to the names.
 func (m Model) switchView() Model {
-	current, ok := m.current()
-	m.view = 1 - m.view
+	current, _ := m.current()
+	m.view = (m.view + 1) % (viewRepos + 1)
 
-	if ok {
-		m.selected = current.name
-		if m.view == viewClones {
-			for _, r := range m.rows() {
-				if r.name == current.name {
-					m.selected = r.key
+	switch m.view {
+	case viewClones:
+		for _, r := range m.rows() {
+			if r.name == current.name {
+				m.selected = r.key
 
-					break
-				}
+				break
 			}
 		}
+	case viewRepos:
+		m.selected = m.opts.Repo
+	case viewNames:
+		m.selected = ""
 	}
 
 	return m

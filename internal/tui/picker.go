@@ -18,7 +18,6 @@ package tui
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -27,35 +26,30 @@ import (
 	"github.com/Warashi/chelly/internal/handoff"
 )
 
-// picker takes the screen to choose rows of something other than clones:
-// one with enter, or with marks, the marked ones.
+// picker takes the screen to choose a row of something other than clones.
 type picker struct {
 	title  string
 	header []string
 	rows   [][]string
 	cursor int
-	// marked is nil when one row is chosen.
-	marked []bool
-	done   func(m Model, picked []int) (Model, tea.Cmd)
+	done   func(m Model, picked int) (Model, tea.Cmd)
 }
 
 func (m Model) pickerKey(key string) (Model, tea.Cmd) {
 	current := *m.picker
-	current.marked = slices.Clone(current.marked)
 
 	switch key {
 	case "j", "down":
 		current.cursor = max(0, min(current.cursor+1, len(current.rows)-1))
 	case "k", "up":
 		current.cursor = max(current.cursor-1, 0)
-	case "space":
-		if current.marked != nil {
-			current.marked[current.cursor] = !current.marked[current.cursor]
-		}
 	case "enter":
 		m.picker = nil
+		if len(current.rows) == 0 {
+			return m, nil
+		}
 
-		return current.done(m, current.picked())
+		return current.done(m, current.cursor)
 	case "esc", "q":
 		m.picker = nil
 
@@ -67,100 +61,8 @@ func (m Model) pickerKey(key string) (Model, tea.Cmd) {
 	return m, nil
 }
 
-func (p picker) picked() []int {
-	var picked []int
-
-	for i, marked := range p.marked {
-		if marked {
-			picked = append(picked, i)
-		}
-	}
-
-	if len(picked) == 0 && len(p.rows) > 0 {
-		picked = []int{p.cursor}
-	}
-
-	return picked
-}
-
-// lines are the header and the rows of the picker, with the marks.
 func (p picker) lines() []string {
-	rows := append(make([][]string, 0, 1+len(p.rows)), slices.Clone(p.header))
-
-	for index, cells := range p.rows {
-		cells = slices.Clone(cells)
-
-		switch {
-		case p.marked == nil:
-		case p.marked[index]:
-			cells[0] = "* " + cells[0]
-		default:
-			cells[0] = "  " + cells[0]
-		}
-
-		rows = append(rows, cells)
-	}
-
-	return table(rows, p.cursor+1)
-}
-
-// pickRepositories creates clones of one name in the marked repositories
-// under the ghq roots, starting with the one the screen started in.
-func (m Model) pickRepositories() (Model, tea.Cmd) {
-	repos := repositories(m.opts.GhqRoots)
-	if len(repos) == 0 {
-		m.status = "no repository under the ghq roots"
-
-		return m, nil
-	}
-
-	rows, marked := make([][]string, len(repos)), make([]bool, len(repos))
-	for i, repo := range repos {
-		rows[i], marked[i] = []string{repo}, repo == m.opts.Repo
-	}
-
-	m.picker = &picker{
-		title: "create a handoff in the marked repositories", header: []string{"REPOSITORY"}, rows: rows, cursor: 0,
-		marked: marked,
-		done: func(model Model, picked []int) (Model, tea.Cmd) {
-			args := make([]string, 0, 2*len(picked)) //nolint:mnd // --repo and the repository
-			for _, i := range picked {
-				args = append(args, "--repo", repos[i])
-			}
-
-			model.menu = model.createMenu("create in "+strconv.Itoa(len(picked))+" repositories", "", args)
-
-			return model, nil
-		},
-	}
-
-	return m, nil
-}
-
-// repositories finds the Git repositories under the roots, without looking
-// inside them.
-func repositories(roots []string) []string {
-	var repos []string
-
-	for _, root := range roots {
-		_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
-			if err != nil || !entry.IsDir() {
-				return nil //nolint:nilerr // an unreadable directory holds no repository to offer
-			}
-
-			if _, err := os.Lstat(filepath.Join(path, ".git")); err == nil {
-				repos = append(repos, path)
-
-				return filepath.SkipDir
-			}
-
-			return nil
-		})
-	}
-
-	slices.Sort(repos)
-
-	return repos
+	return table(slices.Concat([][]string{slices.Clone(p.header)}, p.rows), p.cursor+1)
 }
 
 type pullsMsg struct {
@@ -171,20 +73,7 @@ type pullsMsg struct {
 
 const pullLimit = 100
 
-// listPulls lists the pull requests of the repository the screen started
-// in, or else of the selected row's repository.
-func (m Model) listPulls() (Model, tea.Cmd) {
-	repo := m.opts.Repo
-	if current, ok := m.current(); repo == "" && ok && len(current.owners) > 0 {
-		repo = current.owners[0]
-	}
-
-	if repo == "" {
-		m.status = "start in a repository or select a clone to list pull requests"
-
-		return m, nil
-	}
-
+func (m Model) listPulls(repo string) (Model, tea.Cmd) {
 	gh := m.opts.GH
 
 	return m, func() tea.Msg {
@@ -214,13 +103,9 @@ func (m Model) pickPull(msg pullsMsg) Model {
 
 	m.picker = &picker{
 		title: "pull requests of " + msg.repo, header: []string{"#", "TITLE", "AUTHOR", "BRANCH", ""}, rows: rows,
-		cursor: 0, marked: nil,
-		done: func(model Model, picked []int) (Model, tea.Cmd) {
-			if len(picked) == 0 {
-				return model, nil
-			}
-
-			number := strconv.Itoa(msg.pulls[picked[0]].Number)
+		cursor: 0,
+		done: func(model Model, picked int) (Model, tea.Cmd) {
+			number := strconv.Itoa(msg.pulls[picked].Number)
 			// Named here rather than by chelly so that the session can be started on it.
 			name := filepath.Base(msg.repo) + "-pr-" + number
 			model.menu = model.createMenu("create "+name, name, []string{"--pr", number, "--repo", msg.repo})

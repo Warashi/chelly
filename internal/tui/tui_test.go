@@ -182,16 +182,24 @@ func (f *fixture) runAtOnce(command tea.ExecCommand, done tea.ExecCallback) tea.
 //
 //nolint:ireturn // the model as bubbletea returns it
 func settle(model tea.Model, cmd tea.Cmd) tea.Model {
-	for cmd != nil {
-		msg := cmd()
-		if msg == nil {
-			break
-		}
-
-		model, cmd = model.Update(msg)
+	if cmd == nil {
+		return model
 	}
 
-	return model
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		for _, each := range batch {
+			model = settle(model, each)
+		}
+
+		return model
+	}
+
+	if msg == nil {
+		return model
+	}
+
+	return settle(model.Update(msg))
 }
 
 //nolint:ireturn // the model as bubbletea returns it
@@ -362,21 +370,53 @@ func TestRunsANameAsASessionOrInOneClone(t *testing.T) {
 	}
 }
 
+func TestListsTheRepositoriesWithTheirHandoffs(t *testing.T) {
+	t.Parallel()
+
+	fix := newFixture(t, "alpha", "topic")
+	fix.opts.Repo = fix.owners[1]
+	model := fix.start()
+	model, _ = model.Update(tab)
+	model, _ = model.Update(tab)
+
+	got := screen(model)
+	selected, other := "> "+"  "+fix.owners[1]+"  topic", fix.owners[0]+"   alpha topic"
+
+	if !strings.Contains(got, selected) || !strings.Contains(got, other) {
+		t.Errorf("screen = %q, want both repositories with their names and the starting one selected", got)
+	}
+
+	model = settle(model.Update(letter("f")))
+
+	if fix.calls() != "" {
+		t.Errorf("calls = %q, want none: fetch does not apply to repositories", fix.calls())
+	}
+
+	model, _ = model.Update(tab)
+	if got := screen(model); !strings.Contains(got, "> alpha") {
+		t.Errorf("screen = %q, want the names again", got)
+	}
+}
+
 func TestCreatesANameInTheMarkedRepositories(t *testing.T) {
 	t.Parallel()
 
 	for key, then := range map[string]string{"c": "", "r": "|run --profile web --handoff new\n"} {
 		fix := newFixture(t, "topic")
 		fix.opts.Repo, fix.opts.Profiles, fix.input = fix.owners[0], []string{"web"}, "new\n\n"
-		model, _ := fix.start().Update(letter("c"))
+		model := fix.start()
+		model, _ = model.Update(tab)
+		model, _ = model.Update(tab)
 
-		if got := screen(model); !strings.Contains(got, "* "+fix.owners[0]) || strings.Contains(got, "* "+fix.owners[1]) {
-			t.Fatalf("screen = %q, want the repositories with the starting one marked", got)
+		for _, msg := range []tea.KeyPressMsg{press(tea.KeySpace, "space", 0), letter("k"), letter("k")} {
+			model, _ = model.Update(msg)
 		}
 
-		for _, msg := range []tea.KeyPressMsg{
-			letter("k"), press(tea.KeySpace, "space", 0), press(tea.KeyEnter, "", 0), letter("p"),
-		} {
+		if got := screen(model); !strings.Contains(got, "* "+fix.owners[0]) || strings.Contains(got, "* "+fix.owners[1]) {
+			t.Fatalf("screen = %q, want the starting repository marked", got)
+		}
+
+		for _, msg := range []tea.KeyPressMsg{press(tea.KeySpace, "space", 0), letter("c"), letter("p")} {
 			model, _ = model.Update(msg)
 		}
 
@@ -404,7 +444,10 @@ func TestCreatesAPullRequestCloneAndRunsIt(t *testing.T) {
 	writeFile(t, filepath.Join(filepath.Dir(fix.opts.GH), "pulls.json"),
 		`[{"number":7,"title":"レビュー対象","headRefName":"feat","isDraft":true,"author":{"login":"someone"}}]`, 0o600)
 
-	model := settle(fix.start().Update(letter("p")))
+	model := fix.start()
+	model, _ = model.Update(tab)
+	model, _ = model.Update(tab)
+	model = settle(model.Update(letter("p")))
 	//nolint:gosmopolitan // the title given above
 	if got := screen(model); !strings.Contains(got, "#7") || !strings.Contains(got, "レビュー対象") {
 		t.Fatalf("screen = %q, want the pull request", got)
@@ -437,6 +480,8 @@ func TestKeepsThePickedRowAndHelpOnAShortScreen(t *testing.T) {
 	writeFile(t, filepath.Join(filepath.Dir(fix.opts.GH), "pulls.json"), "["+strings.Join(pulls, ",")+"]", 0o600)
 
 	model, _ := fix.start().Update(tea.WindowSizeMsg{Width: 80, Height: 10})
+	model, _ = model.Update(tab)
+	model, _ = model.Update(tab)
 	model = settle(model.Update(letter("p")))
 
 	for range 40 {
@@ -452,8 +497,8 @@ func TestKeepsThePickedRowAndHelpOnAShortScreen(t *testing.T) {
 
 	model, _ = model.Update(press(tea.KeyEscape, "", 0))
 
-	if got := screen(model); !strings.Contains(got, "> topic") {
-		t.Errorf("screen = %q, want the list back after esc", got)
+	if got := screen(model); !strings.Contains(got, "> "+"  "+fix.owners[0]) {
+		t.Errorf("screen = %q, want the repositories back after esc", got)
 	}
 }
 
@@ -488,8 +533,10 @@ func TestDoesNotRunWhatFailedToBeCreated(t *testing.T) {
 
 	fix := newFixture(t, "topic")
 	fix.opts.Repo, fix.input = fix.owners[0], "failing\n\n"
-	model, _ := fix.start().Update(letter("c"))
-	model, _ = model.Update(press(tea.KeyEnter, "", 0))
+	model := fix.start()
+	model, _ = model.Update(tab)
+	model, _ = model.Update(tab)
+	model, _ = model.Update(letter("c"))
 	settle(model.Update(letter("r")))
 
 	if got := withoutDirs(fix.calls()); got != "handoff create --repo "+fix.owners[0]+" failing\n" {
