@@ -96,6 +96,7 @@ const (
 	remote    = "handoff-" + testName
 	agentFile = "agent.txt"
 	agentWork = "work\n"
+	ownerWork = "owner\n"
 )
 
 func newEnv(t *testing.T) *env {
@@ -340,6 +341,159 @@ func TestUpdateMovesTheCloneToTheOwnerTip(t *testing.T) {
 
 	if got := testEnv.git(testEnv.owner, "config", "remote."+remote+".chelly-base"); got != tip {
 		t.Errorf("chelly-base = %s, want %s", got, tip)
+	}
+}
+
+func (e *env) take(opts handoff.TakeOptions) error {
+	return e.handoffs().Take(context.Background(), testName, opts) //nolint:wrapcheck // tests inspect the error itself
+}
+
+func takeOptions(commits ...string) handoff.TakeOptions {
+	return handoff.TakeOptions{Commits: commits, Force: false, NoUpdate: false}
+}
+
+// fetchTwo makes the owner and the agent diverge and fetches two agent
+// commits, returning them oldest first.
+func (e *env) fetchTwo() []string {
+	e.t.Helper()
+	e.createOnBranch()
+	e.commit(e.owner, map[string]string{"owner.txt": ownerWork})
+
+	first := e.commit(e.clone(), map[string]string{agentFile: agentWork})
+	second := e.commit(e.clone(), map[string]string{"second.txt": "second\n"})
+
+	if err := e.handoffs().Fetch(context.Background(), testName); err != nil {
+		e.t.Fatalf("Fetch: %v\n%s", err, e.out.String())
+	}
+
+	return []string{first, second}
+}
+
+func TestTakeAppliesTheFetchedCommitsAndUpdatesTheClone(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	agentCommits := testEnv.fetchTwo()
+	ownerTip := testEnv.git(testEnv.owner, "rev-parse", "HEAD")
+
+	commits, err := testEnv.handoffs().Range(context.Background(), testName)
+	if err != nil || testEnv.git(testEnv.owner, "rev-list", "--count", commits) != "2" {
+		t.Fatalf("Range = %q, %v, want the two fetched commits", commits, err)
+	}
+
+	if err := testEnv.take(takeOptions()); err != nil {
+		t.Fatalf("Take: %v\n%s", err, testEnv.out.String())
+	}
+
+	head := testEnv.git(testEnv.owner, "rev-parse", "HEAD")
+	if head == agentCommits[1] || testEnv.git(testEnv.owner, "rev-parse", "HEAD~2") != ownerTip {
+		t.Errorf("owner history does not have the agent commits recreated on %s", ownerTip)
+	}
+
+	if got := testEnv.git(testEnv.owner, "show", "HEAD:second.txt"); got != "second" {
+		t.Errorf("second.txt = %q, want the agent's content", got)
+	}
+
+	if got := testEnv.git(testEnv.clone(), "rev-parse", "HEAD"); got != head {
+		t.Errorf("clone HEAD = %s, want the updated tip %s", got, head)
+	}
+}
+
+func TestTakeRefusesUncheckedCommitsUnlessForced(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.createOnBranch()
+	agentTip := testEnv.commit(testEnv.clone(), map[string]string{"debug.log": "x"})
+
+	if err := testEnv.handoffs().Fetch(context.Background(), testName); !errors.Is(err, handoff.ErrIgnoredAdditions) {
+		t.Fatalf("Fetch error = %v, want ErrIgnoredAdditions", err)
+	}
+
+	if err := testEnv.take(takeOptions()); !errors.Is(
+		err, handoff.ErrUnchecked,
+	) {
+		t.Fatalf("Take error = %v, want ErrUnchecked", err)
+	}
+
+	err := testEnv.take(handoff.TakeOptions{Commits: nil, Force: true, NoUpdate: true})
+	if err != nil {
+		t.Fatalf("Take --force: %v", err)
+	}
+
+	if got := testEnv.git(testEnv.owner, "show", "HEAD:debug.log"); got != "x" {
+		t.Errorf("debug.log = %q, want it taken", got)
+	}
+
+	if got := testEnv.git(testEnv.clone(), "rev-parse", "HEAD"); got != agentTip {
+		t.Errorf("clone HEAD = %s, want it left at %s", got, agentTip)
+	}
+}
+
+func TestTakeLeavesAConflictInProgress(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.createOnBranch()
+	testEnv.commit(testEnv.owner, map[string]string{agentFile: ownerWork})
+	agentTip := testEnv.commit(testEnv.clone(), map[string]string{agentFile: agentWork})
+
+	if err := testEnv.handoffs().Fetch(context.Background(), testName); err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+
+	err := testEnv.take(takeOptions())
+	if !errors.Is(err, handoff.ErrTakeStopped) || !strings.Contains(err.Error(), "send "+testName) {
+		t.Fatalf("Take error = %v, want ErrTakeStopped suggesting send", err)
+	}
+
+	testEnv.git(testEnv.owner, "rev-parse", "--verify", "CHERRY_PICK_HEAD")
+
+	if got := testEnv.git(testEnv.clone(), "rev-parse", "HEAD"); got != agentTip {
+		t.Errorf("clone HEAD = %s, want it left at %s", got, agentTip)
+	}
+}
+
+func TestTakeSomeCommitsOrOnAnotherBranchKeepsTheClone(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	agentCommits := testEnv.fetchTwo()
+	ownerBase := testEnv.git(testEnv.owner, "rev-parse", "HEAD~1")
+
+	err := testEnv.take(takeOptions(ownerBase))
+	if !errors.Is(err, handoff.ErrHandoff) {
+		t.Fatalf("Take of a commit outside the range = %v, want ErrHandoff", err)
+	}
+
+	only := takeOptions(agentCommits[1])
+	if err := testEnv.take(only); err != nil {
+		t.Fatalf("Take of one commit: %v", err)
+	}
+
+	if testEnv.git(testEnv.owner, "ls-tree", "--name-only", "HEAD", agentFile) != "" ||
+		testEnv.git(testEnv.owner, "ls-tree", "--name-only", "HEAD", "second.txt") == "" {
+		t.Error("Take applied other commits than the selected one")
+	}
+
+	if got := testEnv.git(testEnv.clone(), "rev-parse", "HEAD"); got != agentCommits[1] {
+		t.Errorf("clone HEAD = %s, want it left at %s", got, agentCommits[1])
+	}
+
+	elsewhere := newEnv(t)
+	elsewhereCommits := elsewhere.fetchTwo()
+	elsewhere.git(elsewhere.owner, "switch", "-q", "-c", "elsewhere")
+
+	if err := elsewhere.take(takeOptions()); err != nil {
+		t.Fatalf("Take on another branch: %v", err)
+	}
+
+	if got := elsewhere.git(elsewhere.clone(), "rev-parse", "HEAD"); got != elsewhereCommits[1] {
+		t.Errorf("clone HEAD = %s, want it left at %s", got, elsewhereCommits[1])
+	}
+
+	if !strings.Contains(elsewhere.out.String(), "not updating") {
+		t.Errorf("output = %q, want the reason the clone stayed", elsewhere.out.String())
 	}
 }
 

@@ -125,6 +125,20 @@ Collect the commits between the base and the clone's HEAD, whichever branch the 
 - The check starts at the nearest ancestor among the base and the commits recorded by `send`, never at refs in the clone, and is recorded as `chelly-fetched-base`
 - Every commit must have exactly the previous commit as parent; merges and new gitlinks are rejected
 - Each path a commit adds, including paths removed again later, is matched against the base's `.gitignore` files and the owner's global and info excludes; matches are printed as `ignored addition: …` lines and the command exits non-zero with the commits fetched for review
+- A tip that passes is recorded as `chelly-checked`; a failing check removes the record
+
+#### `chelly handoff log [NAME] [-- GIT-LOG-ARGS...]`
+
+Run `git log` on the fetched range, from `chelly-fetched-base` to the fetched ref, with the arguments after `--` and the terminal, pager, and colors of the owner.
+
+#### `chelly handoff take [NAME [COMMIT...]] [--force] [--no-update]`
+
+Cherry-pick the fetched range, or only the given COMMITs of it in history order, onto HEAD without fast-forwarding, so the commits are recreated with the owner's Git configuration, including signing. Commits the agent made empty are kept.
+
+- Fails without a fetched range, and unless `--force` when the fetched tip is not `chelly-checked`
+- When cherry-pick stops on a conflict, it is left in progress and the command fails, naming `git cherry-pick --continue` and `git cherry-pick --abort` followed by `send`
+- Afterwards runs `update`, except with `--no-update`, with COMMITs, or when the recorded branch is not checked out; it then prints why the clone stays
+- COMMITs need a single repository
 
 #### `chelly handoff update [NAME]`
 

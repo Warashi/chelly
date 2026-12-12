@@ -43,6 +43,8 @@ func newHandoffCommand() *cobra.Command {
 	handoffCmd.AddCommand(
 		newHandoffCreateCommand(),
 		newHandoffFetchCommand(),
+		newHandoffLogCommand(),
+		newHandoffTakeCommand(),
 		newHandoffUpdateCommand(),
 		newHandoffSendCommand(),
 		newHandoffRemoveCommand(),
@@ -144,6 +146,7 @@ var (
 	errEveryRepoNeedsName = errors.New("--every-repo needs NAME")
 	errNoClone            = errors.New("no repository has a clone named")
 	errSomeFailed         = errors.New("some handoffs failed")
+	errTooManyArgs        = errors.New("too many arguments")
 )
 
 // runTargets runs op for each target, going on after a failure so that one
@@ -244,6 +247,84 @@ func newHandoffFetchCommand() *cobra.Command {
 	selected.register(fetchCmd, true)
 
 	return fetchCmd
+}
+
+func newHandoffLogCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:          "log [NAME] [-- GIT-LOG-ARGS...]",
+		Short:        "Show the fetched commits with git log",
+		SilenceUsage: true,
+		RunE: func(cobraCmd *cobra.Command, args []string) error {
+			names, logArgs := args, []string(nil)
+			if dash := cobraCmd.ArgsLenAtDash(); dash >= 0 {
+				names, logArgs = args[:dash], args[dash:]
+			}
+
+			if len(names) > 1 {
+				return fmt.Errorf("%w: pass git log arguments after --", errTooManyArgs)
+			}
+
+			handoffs, err := newHandoffs(cobraCmd, "", false)
+			if err != nil {
+				return err
+			}
+
+			commits, err := handoffs.Range(cobraCmd.Context(), firstArg(names))
+			if err != nil {
+				return fmt.Errorf("finding fetched commits: %w", err)
+			}
+
+			// git runs on the terminal itself so that its pager and colors apply.
+			//nolint:gosec // git log with the owner's own arguments
+			gitLog := exec.CommandContext(cobraCmd.Context(), "git", append([]string{"log", commits}, logArgs...)...)
+			gitLog.Stdin = os.Stdin
+			gitLog.Stdout = cobraCmd.OutOrStdout()
+			gitLog.Stderr = cobraCmd.ErrOrStderr()
+
+			if err := gitLog.Run(); err != nil {
+				return fmt.Errorf("running git log: %w", err)
+			}
+
+			return nil
+		},
+	}
+}
+
+func newHandoffTakeCommand() *cobra.Command {
+	var (
+		opts     handoff.TakeOptions
+		selected targets
+	)
+
+	takeCmd := &cobra.Command{
+		Use:          "take [NAME [COMMIT...]]",
+		Short:        "Cherry-pick the fetched commits onto HEAD and update the clone",
+		SilenceUsage: true,
+		RunE: func(cobraCmd *cobra.Command, args []string) error {
+			list, err := selected.resolve(cobraCmd, args[:min(len(args), 1)])
+			if err != nil {
+				return err
+			}
+
+			if len(args) > 1 {
+				if len(list) > 1 {
+					return fmt.Errorf("%w: COMMIT needs a single repository", errTooManyArgs)
+				}
+
+				opts.Commits = args[1:]
+			}
+
+			return runTargets(cobraCmd, list, func(h *handoff.Handoffs, ctx context.Context, name string) error {
+				return h.Take(ctx, name, opts)
+			})
+		},
+	}
+
+	takeCmd.Flags().BoolVar(&opts.Force, "force", false, "take commits that did not pass the check of fetch")
+	takeCmd.Flags().BoolVar(&opts.NoUpdate, "no-update", false, "leave the clone as it is")
+	selected.register(takeCmd, true)
+
+	return takeCmd
 }
 
 func newHandoffUpdateCommand() *cobra.Command {

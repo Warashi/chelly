@@ -272,3 +272,56 @@ pre_run = [["sh", "-c", 'echo x >> "$COUNTER"']]
 		t.Errorf("pre_run ran %q, want once for both repositories", runs)
 	}
 }
+
+func TestHandoffLogAndTake(t *testing.T) {
+	root, owner := newHandoffRepo(t)
+	setHandoffEnv(t)
+	t.Setenv("CHELLY_HANDOFF_ROOT", root)
+	t.Chdir(owner)
+
+	if out, err := runHandoff(t, "create", "topic"); err != nil {
+		t.Fatalf("create: %v\n%s", err, out)
+	}
+
+	clone := strings.TrimSpace(mustHandoff(t, "where")) + "/topic"
+	gitIn(t, clone, "commit", "-q", "--allow-empty", "-m", "agent work")
+
+	mustHandoff(t, "fetch", "topic")
+
+	if got := mustHandoff(t, "log", "topic", "--", "--format=%s"); got != "agent work\n" {
+		t.Errorf("log = %q, want the fetched commit subject", got)
+	}
+
+	if _, err := runHandoff(t, "take", "topic", "HEAD", "--repo", owner, "--repo", owner); err == nil {
+		t.Error("take with COMMIT in two repositories succeeded")
+	}
+
+	mustHandoff(t, "take", "topic")
+
+	if got := gitIn(t, owner, "log", "-1", "--format=%s"); got != "agent work" {
+		t.Errorf("owner HEAD = %q, want the taken commit", got)
+	}
+}
+
+func mustHandoff(t *testing.T, args ...string) string {
+	t.Helper()
+
+	out, err := runHandoff(t, args...)
+	if err != nil {
+		t.Fatalf("handoff %v: %v\n%s", args, err, out)
+	}
+
+	return out
+}
+
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+
+	//nolint:gosec // test helper running git on test-owned repositories
+	out, err := exec.CommandContext(context.Background(), "git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+
+	return strings.TrimSpace(string(out))
+}

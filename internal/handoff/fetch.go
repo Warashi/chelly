@@ -35,6 +35,11 @@ import (
 // that the owner can review them.
 var ErrIgnoredAdditions = errors.New("fetched commits add ignored paths")
 
+const (
+	fetchedBaseKey = "chelly-fetched-base"
+	checkedKey     = "chelly-checked"
+)
+
 // Fetch collects the commits on top of the clone's HEAD into
 // refs/remotes/handoff-ID/<branch> and checks the paths they add.
 func (h *Handoffs) Fetch(ctx context.Context, name string) error {
@@ -62,7 +67,7 @@ func (h *Handoffs) Fetch(ctx context.Context, name string) error {
 		return err
 	}
 
-	if err := owner.run(ctx, nil, io.Discard, "config", rec.key("chelly-fetched-base"), checked); err != nil {
+	if err := owner.run(ctx, nil, io.Discard, "config", rec.key(fetchedBaseKey), checked); err != nil {
 		return err
 	}
 
@@ -70,7 +75,29 @@ func (h *Handoffs) Fetch(ctx context.Context, name string) error {
 	tipName := strings.TrimPrefix(tip, "refs/remotes/")
 	_, _ = fmt.Fprintf(h.Out, "fetched %s as %s; review with %s..%s\n", short, tipName, checked, tipName)
 
-	return h.check(ctx, owner, checked, tip)
+	checkErr := h.check(ctx, owner, checked, tip)
+	if err := recordChecked(ctx, owner, rec, tip, checkErr == nil); err != nil {
+		return err
+	}
+
+	return checkErr
+}
+
+// recordChecked remembers the tip that passed the check, which Take requires.
+func recordChecked(ctx context.Context, owner repo, rec record, tip string, passed bool) error {
+	if !passed {
+		// --unset fails when the key is absent, which is the wanted state.
+		_ = owner.run(ctx, nil, io.Discard, "config", "--unset", rec.key(checkedKey))
+
+		return nil
+	}
+
+	tipID, err := owner.output(ctx, "rev-parse", "--verify", tip+"^{commit}")
+	if err != nil {
+		return err
+	}
+
+	return owner.run(ctx, nil, io.Discard, "config", rec.key(checkedKey), tipID)
 }
 
 // receiveBundle stores the agent's bundle as the remote's URL, replacing the
