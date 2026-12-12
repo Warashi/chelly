@@ -70,7 +70,10 @@ func (m Model) View() tea.View {
 }
 
 func (m Model) table(rows []row) []string {
-	if len(rows) == 0 {
+	switch {
+	case m.entries == nil:
+		return []string{"loading"}
+	case len(rows) == 0:
 		return []string{"no clones"}
 	}
 

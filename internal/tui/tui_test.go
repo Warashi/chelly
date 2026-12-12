@@ -268,7 +268,8 @@ func TestOperatesOnEveryRepositoryOfANameOrOnOneClone(t *testing.T) {
 	settle(model.Update(letter("s")))
 
 	cwd, _ := os.Getwd()
-	want := cwd + "|handoff update --every-repo more\n" + cwd + "|handoff send --repo " + fix.owners[1] + " more\n"
+	want := cwd + "|handoff update --repo " + fix.owners[0] + " --repo " + fix.owners[1] + " more\n" +
+		cwd + "|handoff send --repo " + fix.owners[1] + " more\n"
 
 	if got := fix.calls(); got != want {
 		t.Errorf("calls = %q, want %q", got, want)
@@ -278,12 +279,15 @@ func TestOperatesOnEveryRepositoryOfANameOrOnOneClone(t *testing.T) {
 func TestFetchShowsTheLogAndOffersToTake(t *testing.T) {
 	t.Parallel()
 
-	const fetchAndLog = "handoff fetch --every-repo topic\nhandoff log --every-repo topic -p\n"
-
-	for answer, take := range map[string]string{
-		"y": "handoff take --every-repo topic\n", "f": "handoff take --every-repo topic --force\n", "n": "",
-	} {
+	for answer, take := range map[string]string{"y": " take %s topic\n", "f": " take %s topic --force\n", "n": ""} {
 		fix := newFixture(t, "topic")
+		repos := "--repo " + fix.owners[0]
+		fetchAndLog := "handoff fetch " + repos + " topic\nhandoff log " + repos + " topic -p\n"
+
+		if take != "" {
+			take = "handoff" + fmt.Sprintf(take, repos)
+		}
+
 		fix.input = answer + "\n\n"
 		model := settle(fix.start().Update(letter("f")))
 
@@ -297,14 +301,17 @@ func TestFetchShowsTheLogAndOffersToTake(t *testing.T) {
 	}
 }
 
-func TestStopsAtTheFirstFailure(t *testing.T) {
+func TestOffersToTakeAfterAFailedFetch(t *testing.T) {
 	t.Parallel()
 
 	fix := newFixture(t, "failing")
+	fix.input = "y\n\n"
 	model := settle(fix.start().Update(letter("f")))
 
-	if got := withoutDirs(fix.calls()); got != "handoff fetch --every-repo failing\n" {
-		t.Errorf("calls = %q, want only the failing fetch", got)
+	for _, verb := range []string{"fetch", "log", "take"} {
+		if !strings.Contains(fix.calls(), "handoff "+verb+" ") {
+			t.Errorf("calls = %q, want %s", fix.calls(), verb)
+		}
 	}
 
 	if got := screen(model); !strings.Contains(got, "fetch failing: exit status 3") {
@@ -319,7 +326,7 @@ func TestRemoveAsksFirst(t *testing.T) {
 	fix.input = "f\n\n"
 	settle(fix.start().Update(letter("x")))
 
-	if got := withoutDirs(fix.calls()); got != "handoff remove --every-repo topic --force\n" {
+	if got := withoutDirs(fix.calls()); got != "handoff remove --repo "+fix.owners[0]+" topic --force\n" {
 		t.Errorf("calls = %q, want remove --force", got)
 	}
 }
@@ -453,15 +460,40 @@ func TestKeepsThePickedRowAndHelpOnAShortScreen(t *testing.T) {
 func TestKeepsTheSelectedRowWhenTheListChanges(t *testing.T) {
 	t.Parallel()
 
-	fix := newFixture(t, "alpha", "topic")
-	model, _ := fix.start().Update(letter("j"))
+	for _, moves := range [][]string{{"j"}, {"j", "k"}, nil} {
+		fix := newFixture(t, "bbb", "topic")
+		model := fix.start()
+		want := "> bbb"
 
-	fix.setList("aaa", "alpha", "topic")
+		for _, key := range moves {
+			model, _ = model.Update(letter(key))
+		}
 
-	model = settle(model.Update(letter("u")))
+		if len(moves)%2 == 1 {
+			want = "> topic"
+		}
 
-	if got := screen(model); !strings.Contains(got, "> topic") {
-		t.Errorf("screen = %q, want topic still selected", got)
+		fix.setList("aaa", "bbb", "topic")
+
+		model = settle(model.Update(letter("u")))
+
+		if got := screen(model); !strings.Contains(got, want) {
+			t.Errorf("after %v: screen = %q, want %q", moves, got, want)
+		}
+	}
+}
+
+func TestDoesNotRunWhatFailedToBeCreated(t *testing.T) {
+	t.Parallel()
+
+	fix := newFixture(t, "topic")
+	fix.opts.Repo, fix.input = fix.owners[0], "failing\n\n"
+	model, _ := fix.start().Update(letter("c"))
+	model, _ = model.Update(press(tea.KeyEnter, "", 0))
+	settle(model.Update(letter("r")))
+
+	if got := withoutDirs(fix.calls()); got != "handoff create --repo "+fix.owners[0]+" failing\n" {
+		t.Errorf("calls = %q, want only the failing create", got)
 	}
 }
 

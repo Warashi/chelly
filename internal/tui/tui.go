@@ -149,6 +149,9 @@ func (m Model) key(key string) (Model, tea.Cmd) {
 			return m, nil
 		}
 
+		// Until a move, the first row is selected without its key.
+		m.selected = current.key
+
 		return run(m, current)
 	}
 
@@ -237,8 +240,14 @@ func (m Model) nameRows() []row {
 			name: name, owners: owners, target: nil, runDir: "", runArgs: []string{"--handoff", name},
 		}
 
-		if len(owners) > 0 {
-			current.target = []string{"--every-repo", name}
+		// The repositories shown, not --every-repo, which would look them
+		// up again with an agent and could find others than those asked about.
+		for _, owner := range owners {
+			current.target = append(current.target, "--repo", owner)
+		}
+
+		if current.target != nil {
+			current.target = append(current.target, name)
 		}
 
 		rows = append(rows, current)

@@ -18,6 +18,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"slices"
 	"strings"
@@ -45,7 +46,9 @@ func moveBy(delta int) func(Model) (Model, tea.Cmd) {
 // applies to their state is not checked here: chelly refuses what does
 // not apply, and its message stays on the terminal.
 var rowKeys = map[string]func(Model, row) (Model, tea.Cmd){
-	"f": handoffOp("fetch", func(selected row) script { return then(run("fetch", selected), logThenTake(selected)) }),
+	"f": handoffOp("fetch", func(selected row) script {
+		return regardless(run("fetch", selected), logThenTake(selected))
+	}),
 	"l": handoffOp("log", logThenTake),
 	"t": handoffOp("take", take),
 	"u": handoffOp("update", func(selected row) script { return run("update", selected) }),
@@ -92,20 +95,19 @@ func run(verb string, selected row) script {
 	}
 }
 
-func then(first, next script) script {
+// regardless runs next even when first fails: fetch and log fail for one
+// clone without commits among the clones of a name, while take of the
+// others still applies, and take refuses what does not.
+func regardless(first, next script) script {
 	return func(term *session) error {
-		if err := first(term); err != nil {
-			return err
-		}
-
-		return next(term)
+		return errors.Join(first(term), next(term))
 	}
 }
 
 // logThenTake shows the fetched commits with their patches and offers to
 // take them. log flags go before the name; the rest belongs to git log.
 func logThenTake(selected row) script {
-	return then(func(term *session) error {
+	return regardless(func(term *session) error {
 		return term.chelly("", append(append([]string{handoffCommand, "log"}, selected.target...), "-p")...)
 	}, take(selected))
 }
