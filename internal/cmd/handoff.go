@@ -290,32 +290,42 @@ func newHandoffFetchCommand() *cobra.Command {
 }
 
 func newHandoffLogCommand() *cobra.Command {
+	var selected targets
+
 	logCmd := &cobra.Command{
-		Use:          "log [NAME [GIT-LOG-ARGS...]]",
+		Use:          "log [--repo DIR... | --every-repo] [NAME [GIT-LOG-ARGS...]]",
 		Short:        "Show the fetched commits with git log",
 		SilenceUsage: true,
 		RunE: func(cobraCmd *cobra.Command, args []string) error {
 			names, logArgs := splitLogArgs(cobraCmd, args)
 
-			handoffs, err := newHandoffs(cobraCmd, "", false)
+			list, err := selected.resolve(cobraCmd, names)
 			if err != nil {
 				return err
 			}
 
-			commits, err := handoffs.Range(cobraCmd.Context(), firstArg(names))
-			if err != nil {
-				return fmt.Errorf("finding fetched commits: %w", err)
+			// Not runTargets: reading the owner's repository needs no agent,
+			// so the pre_run commands of the handoff profile do not run.
+			failed := 0
+
+			for _, item := range list {
+				if len(list) > 1 {
+					cobraCmd.Printf("== %s %s\n", item.dir, item.name)
+				}
+
+				if err := logOne(cobraCmd, item, logArgs); err != nil {
+					if len(list) == 1 {
+						return err
+					}
+
+					failed++
+
+					cobraCmd.PrintErrf("chelly: %s %s: %v\n", item.dir, item.name, err)
+				}
 			}
 
-			// git runs on the terminal itself so that its pager and colors apply.
-			//nolint:gosec // git log with the owner's own arguments
-			gitLog := exec.CommandContext(cobraCmd.Context(), "git", append([]string{"log", commits}, logArgs...)...)
-			gitLog.Stdin = os.Stdin
-			gitLog.Stdout = cobraCmd.OutOrStdout()
-			gitLog.Stderr = cobraCmd.ErrOrStderr()
-
-			if err := gitLog.Run(); err != nil {
-				return fmt.Errorf("running git log: %w", err)
+			if failed > 0 {
+				return fmt.Errorf("%w: %d of %d", errSomeFailed, failed, len(list))
 			}
 
 			return nil
@@ -324,8 +334,36 @@ func newHandoffLogCommand() *cobra.Command {
 
 	// Arguments after NAME belong to git log, flags included.
 	logCmd.Flags().SetInterspersed(false)
+	selected.register(logCmd, true)
 
 	return logCmd
+}
+
+// logOne shows the fetched commits of one repository. git runs on the
+// terminal itself so that its pager and colors apply.
+func logOne(cobraCmd *cobra.Command, item target, logArgs []string) error {
+	handoffs, err := newHandoffs(cobraCmd, item.dir, false)
+	if err != nil {
+		return err
+	}
+
+	commits, err := handoffs.Range(cobraCmd.Context(), item.name)
+	if err != nil {
+		return fmt.Errorf("finding fetched commits: %w", err)
+	}
+
+	//nolint:gosec // git log with the owner's own arguments
+	gitLog := exec.CommandContext(cobraCmd.Context(), "git", append([]string{"log", commits}, logArgs...)...)
+	gitLog.Dir = handoffs.Dir
+	gitLog.Stdin = os.Stdin
+	gitLog.Stdout = cobraCmd.OutOrStdout()
+	gitLog.Stderr = cobraCmd.ErrOrStderr()
+
+	if err := gitLog.Run(); err != nil {
+		return fmt.Errorf("running git log: %w", err)
+	}
+
+	return nil
 }
 
 // splitLogArgs separates NAME from the git log arguments. Without
@@ -408,24 +446,37 @@ func newHandoffUpdateCommand() *cobra.Command {
 }
 
 func newHandoffSendCommand() *cobra.Command {
-	return &cobra.Command{
+	var selected targets
+
+	sendCmd := &cobra.Command{
 		Use:          "send [NAME [REF...]]",
 		Short:        "Deliver your branches to upstream/<branch> in the agent clone",
 		SilenceUsage: true,
 		RunE: func(cobraCmd *cobra.Command, args []string) error {
-			handoffs, err := newHandoffs(cobraCmd, "", true)
+			list, err := selected.resolve(cobraCmd, args[:min(len(args), 1)])
 			if err != nil {
 				return err
 			}
 
 			var refs []string
+
 			if len(args) > 1 {
+				if len(list) > 1 {
+					return fmt.Errorf("%w: REF needs a single repository", errTooManyArgs)
+				}
+
 				refs = args[1:]
 			}
 
-			return handoffs.Send(cobraCmd.Context(), firstArg(args), refs)
+			return runTargets(cobraCmd, list, func(h *handoff.Handoffs, ctx context.Context, name string) error {
+				return h.Send(ctx, name, refs)
+			})
 		},
 	}
+
+	selected.register(sendCmd, true)
+
+	return sendCmd
 }
 
 func newHandoffRemoveCommand() *cobra.Command {
@@ -575,14 +626,6 @@ func newHandoffNameCommand() *cobra.Command {
 			return nil
 		},
 	}
-}
-
-func firstArg(args []string) string {
-	if len(args) == 0 {
-		return ""
-	}
-
-	return args[0]
 }
 
 // newHandoffs prepares handoff operations for the repository in dir, or in

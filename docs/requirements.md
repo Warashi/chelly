@@ -97,7 +97,7 @@ Everything that touches a clone runs on the agent side as `bash` in the chelly c
 
 #### Working on several handoffs
 
-`fetch`, `update`, and `remove` take several NAMEs, and `create`, `fetch`, `update`, and `remove` take `--repo DIR` (repeatable) to work in those repositories instead of the current one. With `--every-repo`, `fetch`, `update`, and `remove` work in every repository that has a clone of one of the NAMEs, as found by `list --all`. With more than one target, each is preceded by a `== DIR NAME` line, a failure is reported and the rest still run, and the command fails if any target failed.
+`fetch`, `update`, and `remove` take several NAMEs, and `create`, `fetch`, `log`, `take`, `update`, `send`, and `remove` take `--repo DIR` (repeatable) to work in those repositories instead of the current one. With `--every-repo`, all of them but `create` work in every repository that has a clone of one of the NAMEs, as found by `list --all`. With more than one target, each is preceded by a `== DIR NAME` line, a failure is reported and the rest still run, and the command fails if any target failed.
 
 #### `chelly handoff list [--all] [--json]`
 
@@ -131,7 +131,7 @@ Collect the commits between the base and the clone's HEAD, whichever branch the 
 
 #### `chelly handoff log [NAME [GIT-LOG-ARGS...]]`
 
-Run `git log` on the fetched range, from `chelly-fetched-base` to the fetched ref, with the arguments after NAME (flags included, an optional `--` before them dropped) and the terminal, pager, and colors of the owner.
+Run `git log` on the fetched range, from `chelly-fetched-base` to the fetched ref, with the arguments after NAME (flags included, an optional `--` before them dropped) and the terminal, pager, and colors of the owner, so `--repo` and `--every-repo` go before NAME. Only `--every-repo` starts the agent, to find the repositories; each repository gets its own `git log`.
 
 #### `chelly handoff take [NAME [COMMIT...]] [--force] [--no-update]`
 
@@ -148,7 +148,7 @@ Reset the clone to the tip of the recorded branch (or HEAD when none is recorded
 
 #### `chelly handoff send [NAME [REF...]]`
 
-Place each REF (default: the recorded branch, or HEAD) at `refs/remotes/upstream/<branch>` in the clone, replacing earlier ones, without touching the clone's HEAD, index, or work tree, and record the commits as trusted starting points for `fetch`. REF must be a branch or a remote-tracking branch other than `handoff-*`. Submodules are not sent.
+Place each REF (default: the recorded branch, or HEAD) at `refs/remotes/upstream/<branch>` in the clone, replacing earlier ones, without touching the clone's HEAD, index, or work tree, and record the commits as trusted starting points for `fetch`. REF must be a branch or a remote-tracking branch other than `handoff-*`, and REFs need a single repository. Submodules are not sent.
 
 #### `chelly handoff remove [NAME] [--force]`
 

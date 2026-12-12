@@ -372,3 +372,94 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 
 	return strings.TrimSpace(string(out))
 }
+
+// twoRepoTopic creates the clone topic in two repositories with a new owner
+// commit on main in each, and leaves the current directory in neither.
+func twoRepoTopic(t *testing.T) (string, string) {
+	t.Helper()
+
+	setHandoffEnv(t)
+
+	root, first := newHandoffRepo(t)
+	second := cloneOwnerRepo(t, first, "other")
+
+	t.Setenv("CHELLY_HANDOFF_ROOT", root)
+	// Outside the owners, the ghq root comes from the global Git config.
+	global := filepath.Join(t.TempDir(), "gitconfig")
+
+	ghqRoot := filepath.Dir(filepath.Dir(filepath.Dir(first)))
+	if err := os.WriteFile(global, []byte("[ghq]\n\troot = "+ghqRoot+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	t.Chdir(t.TempDir())
+
+	mustHandoff(t, "create", "topic", "--repo", first, "--repo", second)
+
+	for _, owner := range []string{first, second} {
+		gitIn(t, owner, "commit", "-q", "--allow-empty", "-m", "owner work")
+	}
+
+	return first, second
+}
+
+//nolint:paralleltest // twoRepoTopic sets the environment
+func TestHandoffSend_EveryRepo(t *testing.T) {
+	first, second := twoRepoTopic(t)
+
+	mustHandoff(t, "send", "--every-repo", "topic")
+
+	for _, owner := range []string{first, second} {
+		clone := filepath.Join(strings.TrimSpace(mustHandoffIn(t, owner, "where")), "topic")
+		if got, want := gitIn(t, clone, "rev-parse", "upstream/main"), gitIn(t, owner, "rev-parse", "main"); got != want {
+			t.Errorf("upstream/main of the clone of %s = %s, want %s", owner, got, want)
+		}
+	}
+
+	if _, err := runHandoff(t, "send", "--every-repo", "topic", "main"); err == nil {
+		t.Error("send with REF in two repositories succeeded")
+	}
+}
+
+func TestHandoffLog_EveryRepo(t *testing.T) {
+	first, second := twoRepoTopic(t)
+
+	for _, owner := range []string{first, second} {
+		clone := filepath.Join(strings.TrimSpace(mustHandoffIn(t, owner, "where")), "topic")
+		gitIn(t, clone, "commit", "-q", "--allow-empty", "-m", "agent work in "+filepath.Base(owner))
+		mustHandoff(t, "fetch", "--repo", owner, "topic")
+	}
+
+	out := mustHandoff(t, "log", "--every-repo", "topic", "--format=%s")
+	for _, want := range []string{"agent work in repo", "agent work in other"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log --every-repo = %q, want %q", out, want)
+		}
+	}
+
+	// Without --every-repo, log reads only the owner's repositories, so a
+	// broken runtime must not matter.
+	configHome := t.TempDir()
+	writeConfigFile(t, filepath.Join(configHome, "chelly"), `container_cmd = "/nonexistent/podman"`)
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+
+	if got := mustHandoff(t, "log", "--repo", second, "topic", "--format=%s"); got != "agent work in other\n" {
+		t.Errorf("log --repo = %q, want only the commit of that repository", got)
+	}
+}
+
+// mustHandoffIn runs a handoff command from dir and returns to where it was.
+func mustHandoffIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+
+	previous, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Chdir(dir)
+	defer t.Chdir(previous)
+
+	return mustHandoff(t, args...)
+}
