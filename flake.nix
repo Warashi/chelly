@@ -36,6 +36,7 @@
       perSystem =
         {
           inputs',
+          self',
           system,
           pkgs,
           ...
@@ -47,6 +48,9 @@
               inherit (inputs'.gomod2nix.legacyPackages) buildGoApplication;
             };
           };
+          # The tests run outside the package, so a source filter that drops a file
+          # go:embed needs only shows when the package is built.
+          checks.package = self'.packages.chelly;
         };
 
       systems = [

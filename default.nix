@@ -22,6 +22,8 @@ buildGoApplication {
     fileset = pkgs.lib.fileset.fileFilter (
       file:
       (file.hasExt "go" && !pkgs.lib.hasSuffix "_test.go" file.name)
+      # go:embed reads the handoff scripts at build time.
+      || file.hasExt "sh"
       || builtins.elem file.name [
         "go.mod"
         "go.sum"
