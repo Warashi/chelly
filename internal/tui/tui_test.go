@@ -18,7 +18,6 @@ package tui_test
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -40,42 +39,110 @@ func letter(text string) tea.KeyPressMsg {
 	return press([]rune(text)[0], text, 0)
 }
 
+var tab = press(tea.KeyTab, "", 0)
+
 type fixture struct {
-	t     *testing.T
-	owner string
-	log   string
+	t      *testing.T
+	owners []string
+	list   string
+	log    string
+	// input is what the terminal reads during an operation.
+	input string
 	opts  tui.Options
 }
 
 // newFixture returns options running a fake chelly that records its calls
-// and lists one clone, named name, of a repository on branch main.
-func newFixture(t *testing.T, name string) *fixture {
+// and lists the clones of names in two repositories on branch main: the
+// first name in the first one, the others in both. Calls with "failing"
+// in them fail.
+func newFixture(t *testing.T, names ...string) *fixture {
 	t.Helper()
 
 	dir := t.TempDir()
-	owner := filepath.Join(dir, "owner")
+	fix := &fixture{
+		t: t, owners: nil, list: filepath.Join(dir, "list.json"), log: filepath.Join(dir, "calls"), input: "\n",
+		opts: tui.Options{Self: filepath.Join(dir, "chelly"), GH: "", Repo: "", Exec: nil},
+	}
+	fix.opts.Exec = fix.runAtOnce
 
-	gitInit := exec.CommandContext(t.Context(), "git", "init", "-q", "-b", "main", owner) //nolint:gosec // test-owned
-	if out, err := gitInit.CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v\n%s", err, out)
+	for _, repo := range []string{"repo", "other"} {
+		owner := filepath.Join(dir, repo)
+
+		gitInit := exec.CommandContext(t.Context(), "git", "init", "-q", "-b", "main", owner) //nolint:gosec // test-owned
+		if out, err := gitInit.CombinedOutput(); err != nil {
+			t.Fatalf("git init: %v\n%s", err, out)
+		}
+
+		fix.owners = append(fix.owners, owner)
 	}
 
-	entries, err := json.Marshal([]handoff.Entry{{
-		Repo: "example.com/o/repo", Owner: owner, Name: name, ID: name, Clone: filepath.Join(dir, "clone"),
-		State: handoff.StateFetched, Head: "0123456789abcdef", Branch: "main", Dirty: 0, Base: "", RecordedBranch: "main",
-	}})
-	if err != nil {
+	fix.setList(names...)
+
+	if err := os.Symlink(fakeChelly, fix.opts.Self); err != nil {
 		t.Fatal(err)
 	}
 
-	list, log := filepath.Join(dir, "list.json"), filepath.Join(dir, "calls")
-	writeFile(t, list, string(entries), 0o600)
+	return fix
+}
 
-	self := filepath.Join(dir, "chelly")
-	writeFile(t, self, "#!/bin/sh\nprintf '%s|%s\\n' \"$PWD\" \"$*\" >> '"+log+"'\n"+
-		"case \"$*\" in 'handoff list --all --json') echo hook >&2; cat '"+list+"' ;; *fail*) exit 3 ;; esac\n", 0o700)
+// setList lists the clones of names: the first name in the first
+// repository, the others in both.
+// fakeChelly records its calls in the directory it is linked from, and
+// lists the clones there. It is written once before the tests: writing an
+// executable while parallel tests fork can fail its exec with ETXTBSY.
+var fakeChelly string
 
-	return &fixture{t: t, owner: owner, log: log, opts: tui.Options{Self: self, GH: "", Repo: "", Exec: runAtOnce}}
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "chelly-tui")
+	if err != nil {
+		panic(err)
+	}
+
+	fakeChelly = filepath.Join(dir, "chelly")
+
+	script := "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s|%s\\n' \"$PWD\" \"$*\" >> \"$d/calls\"\n" +
+		"case \"$*\" in 'handoff list --all --json') echo hook >&2; cat \"$d/list.json\" ;; *failing*) exit 3 ;; esac\n"
+	if err := os.WriteFile(fakeChelly, []byte(script), 0o700); err != nil { //nolint:gosec // an executable on purpose
+		panic(err)
+	}
+
+	code := m.Run()
+
+	_ = os.RemoveAll(dir)
+
+	os.Exit(code)
+}
+
+func (f *fixture) setList(names ...string) {
+	f.t.Helper()
+
+	var entries []handoff.Entry
+
+	for i, name := range names {
+		for j, owner := range f.owners {
+			if i == 0 && j > 0 {
+				break
+			}
+
+			clone := filepath.Join(filepath.Dir(owner), "clones", filepath.Base(owner), name)
+			if err := os.MkdirAll(clone, 0o700); err != nil {
+				f.t.Fatal(err)
+			}
+
+			entries = append(entries, handoff.Entry{
+				Repo: "example.com/o/" + filepath.Base(owner), Owner: owner, Name: name, ID: name,
+				Clone: clone, State: handoff.StateFetched,
+				Head: "0123456789abcdef", Branch: "main", Dirty: 0, Base: "", RecordedBranch: "main",
+			})
+		}
+	}
+
+	out, err := json.Marshal(entries)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+
+	writeFile(f.t, f.list, string(out), 0o600)
 }
 
 func writeFile(t *testing.T, path, content string, perm os.FileMode) {
@@ -86,11 +153,11 @@ func writeFile(t *testing.T, path, content string, perm os.FileMode) {
 	}
 }
 
-// runAtOnce stands in for the program: it runs the command right away with
-// Enter waiting on stdin.
-func runAtOnce(command tea.ExecCommand, done tea.ExecCallback) tea.Cmd {
+// runAtOnce stands in for the program: it runs the command right away
+// with the input of the fixture on stdin.
+func (f *fixture) runAtOnce(command tea.ExecCommand, done tea.ExecCallback) tea.Cmd {
 	return func() tea.Msg {
-		command.SetStdin(strings.NewReader("\n"))
+		command.SetStdin(strings.NewReader(f.input))
 		command.SetStdout(io.Discard)
 		command.SetStderr(io.Discard)
 
@@ -121,6 +188,7 @@ func (f *fixture) start() tea.Model {
 	return settle(model, model.Init())
 }
 
+// calls returns the chelly calls other than listing, one per line.
 func (f *fixture) calls() string {
 	f.t.Helper()
 
@@ -129,7 +197,15 @@ func (f *fixture) calls() string {
 		f.t.Fatal(err)
 	}
 
-	return string(out)
+	var calls []string
+
+	for line := range strings.Lines(string(out)) {
+		if !strings.HasSuffix(line, "|handoff list --all --json\n") {
+			calls = append(calls, line)
+		}
+	}
+
+	return strings.Join(calls, "")
 }
 
 func screen(model tea.Model) string {
@@ -147,59 +223,120 @@ func TestQuitKeys(t *testing.T) {
 	}
 }
 
-func TestListsClonesAndRunsOperationsInTheirRepository(t *testing.T) {
+func TestListsNamesAndTheClonesOfEach(t *testing.T) {
 	t.Parallel()
 
-	fix := newFixture(t, "topic")
+	fix := newFixture(t, "alpha", "topic")
 	model := fix.start()
 
-	if got := screen(model); !strings.Contains(got, "topic") || !strings.Contains(got, "fetched") {
-		t.Fatalf("screen = %q, want the clone and its state", got)
+	got := screen(model)
+	if strings.Count(got, "topic") != 1 || !strings.Contains(got, "example.com/o/repo example.com/o/other") {
+		t.Errorf("names screen = %q, want topic once with both repositories", got)
 	}
 
-	model, cmd := model.Update(letter("f"))
-	if _, again := model.Update(letter("u")); again != nil {
-		t.Error("another operation started while fetch was running")
-	}
+	model = settle(model.Update(letter("j")))
+	model, _ = model.Update(tab)
 
-	settle(model, cmd)
-
-	if want := fix.owner + "|handoff fetch topic\n"; !strings.Contains(fix.calls(), want) {
-		t.Errorf("calls = %q, want %q", fix.calls(), want)
+	if got := screen(model); strings.Count(got, "topic") != 2 || !strings.Contains(got, "> example.com/o/repo   topic") {
+		t.Errorf("clones screen = %q, want both topic clones with the first one selected", got)
 	}
 }
 
-func TestTakeAsksWithTheTargetBranchFirst(t *testing.T) {
+func TestOperatesOnEveryRepositoryOfANameOrOnOneClone(t *testing.T) {
+	t.Parallel()
+
+	fix := newFixture(t, "topic", "more")
+	model := settle(fix.start().Update(letter("u")))
+
+	model, _ = model.Update(tab)
+	model, _ = model.Update(letter("j"))
+	settle(model.Update(letter("s")))
+
+	cwd, _ := os.Getwd()
+	want := cwd + "|handoff update --every-repo more\n" + cwd + "|handoff send --repo " + fix.owners[1] + " more\n"
+
+	if got := fix.calls(); got != want {
+		t.Errorf("calls = %q, want %q", got, want)
+	}
+}
+
+func TestFetchShowsTheLogAndOffersToTake(t *testing.T) {
+	t.Parallel()
+
+	const fetchAndLog = "handoff fetch --every-repo topic\nhandoff log --every-repo topic -p\n"
+
+	for answer, take := range map[string]string{
+		"y": "handoff take --every-repo topic\n", "f": "handoff take --every-repo topic --force\n", "n": "",
+	} {
+		fix := newFixture(t, "topic")
+		fix.input = answer + "\n\n"
+		model := settle(fix.start().Update(letter("f")))
+
+		if got, want := withoutDirs(fix.calls()), fetchAndLog+take; got != want {
+			t.Errorf("answer %s: calls = %q, want %q", answer, got, want)
+		}
+
+		if answer == "n" && !strings.Contains(screen(model), "fetch topic: cancelled") {
+			t.Errorf("screen = %q, want the declined take", screen(model))
+		}
+	}
+}
+
+func TestStopsAtTheFirstFailure(t *testing.T) {
+	t.Parallel()
+
+	fix := newFixture(t, "failing")
+	model := settle(fix.start().Update(letter("f")))
+
+	if got := withoutDirs(fix.calls()); got != "handoff fetch --every-repo failing\n" {
+		t.Errorf("calls = %q, want only the failing fetch", got)
+	}
+
+	if got := screen(model); !strings.Contains(got, "fetch failing: exit status 3") {
+		t.Errorf("screen = %q, want the failure", got)
+	}
+}
+
+func TestRemoveAsksFirst(t *testing.T) {
 	t.Parallel()
 
 	fix := newFixture(t, "topic")
-	model, _ := fix.start().Update(letter("t"))
+	fix.input = "f\n\n"
+	settle(fix.start().Update(letter("x")))
 
-	if got := screen(model); !strings.Contains(got, "onto main of "+fix.owner) {
-		t.Errorf("screen = %q, want the branch and repository take commits onto", got)
-	}
-
-	model, cmd := model.Update(letter("n"))
-	if cmd != nil || strings.Contains(fix.calls(), "take") {
-		t.Fatal("take ran although it was declined")
-	}
-
-	model, _ = model.Update(letter("T"))
-	settle(model.Update(letter("y")))
-
-	if want := fix.owner + "|handoff take topic --force\n"; !strings.Contains(fix.calls(), want) {
-		t.Errorf("calls = %q, want %q", fix.calls(), want)
+	if got := withoutDirs(fix.calls()); got != "handoff remove --every-repo topic --force\n" {
+		t.Errorf("calls = %q, want remove --force", got)
 	}
 }
 
-func TestShowsFailuresAndOutput(t *testing.T) {
+func TestRunsANameAsASessionOrInOneClone(t *testing.T) {
 	t.Parallel()
 
-	fix := newFixture(t, "fail")
-	model := settle(fix.start().Update(letter("s")))
+	fix := newFixture(t, "topic")
+	model := settle(fix.start().Update(letter("r")))
+	model, _ = model.Update(tab)
+	settle(model.Update(letter("r")))
 
-	if got := screen(model); !strings.Contains(got, "send fail: exit status 3") {
-		t.Errorf("screen = %q, want the failure of send", got)
+	cwd, _ := os.Getwd()
+	clone := filepath.Join(filepath.Dir(fix.owners[0]), "clones", "repo", "topic")
+
+	if got, want := fix.calls(), cwd+"|run --handoff topic\n"+clone+"|run\n"; got != want {
+		t.Errorf("calls = %q, want %q", got, want)
+	}
+}
+
+func TestKeepsTheSelectedRowWhenTheListChanges(t *testing.T) {
+	t.Parallel()
+
+	fix := newFixture(t, "alpha", "topic")
+	model, _ := fix.start().Update(letter("j"))
+
+	fix.setList("aaa", "alpha", "topic")
+
+	model = settle(model.Update(letter("u")))
+
+	if got := screen(model); !strings.Contains(got, "> topic") {
+		t.Errorf("screen = %q, want topic still selected", got)
 	}
 }
 
@@ -216,64 +353,14 @@ func TestCleansAndCutsWhatItDraws(t *testing.T) {
 	}
 }
 
-func TestCreatesACloneFromAPullRequest(t *testing.T) {
-	t.Parallel()
+// withoutDirs drops the directories the calls ran in.
+func withoutDirs(calls string) string {
+	var out strings.Builder
 
-	fix := newFixture(t, "topic")
-	fix.opts.Repo = fix.owner
-	fix.opts.GH = filepath.Join(t.TempDir(), "gh")
-	//nolint:gosmopolitan // a title with wide characters on purpose
-	writeFile(t, fix.opts.GH, "#!/bin/sh\n"+
-		"echo '[{\"number\":7,\"title\":\"レビュー対象\",\"headRefName\":\"feat\",\"isDraft\":true,"+
-		"\"author\":{\"login\":\"someone\"}}]'\n", 0o700)
-
-	model := settle(fix.start().Update(letter("p")))
-	//nolint:gosmopolitan // the title given above
-	if got := screen(model); !strings.Contains(got, "#7") || !strings.Contains(got, "レビュー対象") {
-		t.Fatalf("screen = %q, want the pull request", got)
+	for line := range strings.Lines(calls) {
+		_, call, _ := strings.Cut(line, "|")
+		out.WriteString(call)
 	}
 
-	settle(model.Update(press(tea.KeyEnter, "", 0)))
-
-	if want := fix.owner + "|handoff create --pr 7\n"; !strings.Contains(fix.calls(), want) {
-		t.Errorf("calls = %q, want %q", fix.calls(), want)
-	}
-}
-
-func TestKeepsTheSelectedRowAndHelpOnAShortScreen(t *testing.T) {
-	t.Parallel()
-
-	fix := newFixture(t, "topic")
-	fix.opts.Repo = fix.owner
-	fix.opts.GH = filepath.Join(t.TempDir(), "gh")
-
-	var pulls []string
-	for number := 1; number <= 30; number++ {
-		pulls = append(pulls, fmt.Sprintf(
-			`{"number":%d,"title":"t","headRefName":"b","isDraft":false,"author":{"login":"a"}}`, number,
-		))
-	}
-
-	writeFile(t, fix.opts.GH, "#!/bin/sh\necho '["+strings.Join(pulls, ",")+"]'\n", 0o700)
-
-	model, _ := fix.start().Update(tea.WindowSizeMsg{Width: 80, Height: 10})
-	model = settle(model.Update(letter("p")))
-
-	for range 40 {
-		model, _ = model.Update(press(tea.KeyDown, "", 0))
-	}
-
-	model, _ = model.Update(letter("k"))
-
-	lines := strings.Split(screen(model), "\n")
-	if len(lines) > 10 || !strings.Contains(screen(model), "> #29") || !strings.Contains(lines[len(lines)-1], "esc back") {
-		t.Errorf("screen = %q, want at most 10 lines with #29 selected and the help", screen(model))
-	}
-
-	model, _ = model.Update(press(tea.KeyUp, "", 0))
-	model, _ = model.Update(press(tea.KeyEscape, "", 0))
-
-	if got := screen(model); !strings.Contains(got, "> example.com/o/repo") {
-		t.Errorf("screen = %q, want the list back after esc", got)
-	}
+	return out.String()
 }

@@ -21,8 +21,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 
@@ -36,15 +38,7 @@ type listedMsg struct {
 }
 
 type finishedMsg struct {
-	title  string
-	output []string
-	err    error
-}
-
-type pullsMsg struct {
-	repo  string
-	pulls []handoff.PullRequest
-	err   error
+	status string
 }
 
 // listCmd reads handoff list --all --json. Only stdout is parsed, because
@@ -72,55 +66,82 @@ func (m Model) listCmd() tea.Cmd {
 	}
 }
 
-// background runs chelly in dir without a terminal and shows its output
-// afterwards. stdin stays empty: a terminal there would make the container
-// runtime attach it.
-func (m Model) background(title, dir string, args ...string) (Model, tea.Cmd) {
-	m.busy = title
-	self := m.opts.Self
+// errDeclined ends a script whose question was not answered yes.
+var errDeclined = errors.New("cancelled")
 
-	return m, func() tea.Msg {
-		cmd := exec.CommandContext(context.Background(), self, args...) //nolint:gosec // chelly itself
-		cmd.Dir = dir
-		out, err := cmd.CombinedOutput()
+// script is an operation on the terminal: chelly commands and the questions
+// between them, so that a sequence needs no state on the screen.
+type script func(*session) error
 
-		return finishedMsg{title: title, output: strings.Split(strings.TrimRight(string(out), "\n"), "\n"), err: err}
-	}
+// session is the terminal a script runs on.
+type session struct {
+	self string
+	in   io.Reader
+	line *bufio.Reader
+	out  io.Writer
+	err  io.Writer
 }
 
-type pause int
+// chelly runs chelly in dir, or where the screen started when dir is empty.
+func (s *session) chelly(dir string, args ...string) error {
+	_, _ = fmt.Fprintf(s.out, "$ chelly %s\n", strings.Join(args, " "))
 
-const (
-	pauseOnFailure pause = iota
-	pauseAlways
-)
+	cmd := exec.CommandContext(context.Background(), s.self, args...) //nolint:gosec // chelly itself
+	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, s.out, s.err
 
-// terminal hands the terminal to chelly in dir. Its output is gone once the
-// screen returns, so it waits for Enter first: always, or after a failure.
-func (m Model) terminal(title, dir string, when pause, args ...string) tea.Cmd {
-	cmd := exec.CommandContext(context.Background(), m.opts.Self, args...) //nolint:gosec // chelly itself
-	cmd.Dir = dir
+	// Any other reader would be copied into a pipe in the background,
+	// taking the answers to the questions that follow.
+	if file, ok := s.in.(*os.File); ok {
+		cmd.Stdin = file
+	}
 
-	return m.opts.Exec(&terminalCommand{cmd: cmd, when: when, in: nil, out: io.Discard}, func(err error) tea.Msg {
-		return finishedMsg{title: title, output: nil, err: err}
+	return cmd.Run() //nolint:wrapcheck // shown as the result of the script
+}
+
+// ask prints a question and returns the answer.
+func (s *session) ask(question string) string {
+	_, _ = fmt.Fprint(s.out, question+" ")
+	answer, _ := s.line.ReadString('\n')
+
+	return strings.TrimSpace(answer)
+}
+
+// terminal hands the terminal to a script and reports how it ended. Output
+// is gone once the screen returns, so it waits for Enter unless the script
+// was declined, which the user has just seen.
+func (m Model) terminal(title string, run script) tea.Cmd {
+	command := &terminalCommand{self: m.opts.Self, run: run, in: nil, out: io.Discard, err: io.Discard}
+
+	return m.opts.Exec(command, func(err error) tea.Msg {
+		switch {
+		case errors.Is(err, errDeclined):
+			return finishedMsg{status: title + ": cancelled"}
+		case err != nil:
+			return finishedMsg{status: title + ": " + err.Error()}
+		default:
+			return finishedMsg{status: title + ": done"}
+		}
 	})
 }
 
 type terminalCommand struct {
-	cmd  *exec.Cmd
-	when pause
+	self string
+	run  script
 	in   io.Reader
 	out  io.Writer
+	err  io.Writer
 }
 
-func (c *terminalCommand) SetStdin(r io.Reader)  { c.cmd.Stdin, c.in = r, r }
-func (c *terminalCommand) SetStdout(w io.Writer) { c.cmd.Stdout, c.out = w, w }
-func (c *terminalCommand) SetStderr(w io.Writer) { c.cmd.Stderr = w }
+func (c *terminalCommand) SetStdin(r io.Reader)  { c.in = r }
+func (c *terminalCommand) SetStdout(w io.Writer) { c.out = w }
+func (c *terminalCommand) SetStderr(w io.Writer) { c.err = w }
 
 func (c *terminalCommand) Run() error {
-	err := c.cmd.Run()
-	if c.when == pauseOnFailure && err == nil || c.in == nil {
-		return err //nolint:wrapcheck // reported as the command's result
+	terminal := &session{self: c.self, in: c.in, line: bufio.NewReader(c.in), out: c.out, err: c.err}
+
+	err := c.run(terminal)
+	if errors.Is(err, errDeclined) {
+		return err
 	}
 
 	state := "done"
@@ -128,8 +149,7 @@ func (c *terminalCommand) Run() error {
 		state = err.Error()
 	}
 
-	_, _ = fmt.Fprintf(c.out, "\n[%s] press Enter to return ", state)
-	_, _ = bufio.NewReader(c.in).ReadString('\n')
+	terminal.ask("\n[" + state + "] press Enter to return")
 
-	return err //nolint:wrapcheck // reported as the command's result
+	return err
 }

@@ -19,122 +19,107 @@ package tui
 import (
 	"context"
 	"os/exec"
-	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/Warashi/chelly/internal/handoff"
 )
 
-// action is what a key does on the list.
-type action struct {
-	help      string
-	whileBusy bool
-	run       func(Model) (Model, tea.Cmd)
+// listKeys move around the list.
+var listKeys = map[string]func(Model) Model{
+	"j":    func(m Model) Model { return m.move(1) },
+	"down": func(m Model) Model { return m.move(1) },
+	"k":    func(m Model) Model { return m.move(-1) },
+	"up":   func(m Model) Model { return m.move(-1) },
+	"tab":  Model.switchView,
 }
 
-const pullLimit = 100
-
-// listKeys maps keys to actions. The state of a clone is not checked here:
-// chelly refuses what does not apply, and its message is shown.
-var listKeys = map[string]action{
-	"q":    {help: "quit", whileBusy: true, run: func(m Model) (Model, tea.Cmd) { return m, tea.Quit }},
-	"j":    {help: "", whileBusy: true, run: func(m Model) (Model, tea.Cmd) { return m.move(1), nil }},
-	"down": {help: "", whileBusy: true, run: func(m Model) (Model, tea.Cmd) { return m.move(1), nil }},
-	"k":    {help: "", whileBusy: true, run: func(m Model) (Model, tea.Cmd) { return m.move(-1), nil }},
-	"up":   {help: "", whileBusy: true, run: func(m Model) (Model, tea.Cmd) { return m.move(-1), nil }},
-	"g":    {help: "reload", whileBusy: false, run: Model.reload},
-	"f":    {help: "fetch", whileBusy: false, run: ownerOp("fetch")},
-	"u":    {help: "update", whileBusy: false, run: ownerOp("update")},
-	"s":    {help: "send", whileBusy: false, run: ownerOp("send")},
-	"l":    {help: "log -p", whileBusy: false, run: Model.log},
-	"t":    {help: "take", whileBusy: false, run: takeOp(false)},
-	"T":    {help: "take --force", whileBusy: false, run: takeOp(true)},
-	"x":    {help: "remove", whileBusy: false, run: removeOp(false)},
-	"X":    {help: "remove --force", whileBusy: false, run: removeOp(true)},
-	"r":    {help: "run in clone", whileBusy: false, run: Model.runClone},
-	"R":    {help: "run --handoff", whileBusy: false, run: Model.runSession},
-	"p":    {help: "pull requests", whileBusy: false, run: Model.listPulls},
+// rowKeys work on the clones of the selected row. Whether an operation
+// applies to their state is not checked here: chelly refuses what does
+// not apply, and its message stays on the terminal.
+var rowKeys = map[string]func(Model, row) (Model, tea.Cmd){
+	"f": handoffOp("fetch", func(selected row) script { return then(run("fetch", selected), logThenTake(selected)) }),
+	"l": handoffOp("log", logThenTake),
+	"t": handoffOp("take", take),
+	"u": handoffOp("update", func(selected row) script { return run("update", selected) }),
+	"s": handoffOp("send", func(selected row) script { return run("send", selected) }),
+	"x": handoffOp("remove", remove),
+	"r": func(m Model, selected row) (Model, tea.Cmd) {
+		return m, m.terminal("run "+selected.name, func(term *session) error {
+			return term.chelly(selected.runDir, append([]string{"run"}, selected.runArgs...)...)
+		})
+	},
 }
 
-// helpOrder is the order the list help shows the keys in.
-var helpOrder = []string{"f", "l", "t", "T", "u", "s", "x", "X", "r", "R", "p", "g", "q"}
+const handoffCommand = "handoff"
 
-func (m Model) move(delta int) Model {
-	m.cursor = max(0, min(m.cursor+delta, len(m.entries)-1))
+const help = "f fetch  l log  t take  u update  s send  x remove  r run  tab names/clones  q quit"
 
-	return m
-}
-
-func (m Model) reload() (Model, tea.Cmd) {
-	m.busy = loading
-
-	return m, m.listCmd()
-}
-
-// withOwner runs op on the selected clone when its repository is known.
-func withOwner(operation func(Model, handoff.Entry) (Model, tea.Cmd)) func(Model) (Model, tea.Cmd) {
-	return func(model Model) (Model, tea.Cmd) {
-		entry, ok := model.selected()
-		if !ok || entry.Owner == "" {
-			model.status = "no repository records this clone"
+func handoffOp(verb string, operation func(row) script) func(Model, row) (Model, tea.Cmd) {
+	return func(model Model, selected row) (Model, tea.Cmd) {
+		if selected.target == nil {
+			model.status = "no repository records " + selected.name
 
 			return model, nil
 		}
 
-		return operation(model, entry)
+		return model, model.terminal(verb+" "+selected.name, operation(selected))
 	}
 }
 
-func ownerOp(verb string) func(Model) (Model, tea.Cmd) {
-	return withOwner(func(m Model, entry handoff.Entry) (Model, tea.Cmd) {
-		return m.background(verb+" "+entry.Name, entry.Owner, "handoff", verb, entry.Name)
-	})
+func run(verb string, selected row) script {
+	return func(term *session) error {
+		return term.chelly("", append([]string{handoffCommand, verb}, selected.target...)...)
+	}
 }
 
-func (m Model) log() (Model, tea.Cmd) {
-	return withOwner(func(m Model, entry handoff.Entry) (Model, tea.Cmd) {
-		// A pager that exits on a short log would return at once, so it always waits.
-		return m, m.terminal("log "+entry.Name, entry.Owner, pauseAlways, "handoff", "log", entry.Name, "-p")
-	})(m)
-}
-
-func takeOp(force bool) func(Model) (Model, tea.Cmd) {
-	return withOwner(func(model Model, entry handoff.Entry) (Model, tea.Cmd) {
-		args := []string{"handoff", "take", entry.Name}
-		prompt := "take " + entry.Name + " onto " + currentBranch(entry.Owner) + " of " + entry.Owner
-
-		if force {
-			args = append(args, "--force")
-			prompt += ", including commits that failed the check"
+func then(first, next script) script {
+	return func(term *session) error {
+		if err := first(term); err != nil {
+			return err
 		}
 
-		return model.ask(prompt, func(m Model) (Model, tea.Cmd) {
-			return m, m.terminal("take "+entry.Name, entry.Owner, pauseAlways, args...)
-		})
-	})
+		return next(term)
+	}
 }
 
-func removeOp(force bool) func(Model) (Model, tea.Cmd) {
-	return withOwner(func(model Model, entry handoff.Entry) (Model, tea.Cmd) {
-		args := []string{"handoff", "remove", entry.Name}
-		prompt := "remove " + entry.Name + " of " + entry.Repo
+// logThenTake shows the fetched commits with their patches and offers to
+// take them. log flags go before the name; the rest belongs to git log.
+func logThenTake(selected row) script {
+	return then(func(term *session) error {
+		return term.chelly("", append(append([]string{handoffCommand, "log"}, selected.target...), "-p")...)
+	}, take(selected))
+}
 
-		if force {
+func take(selected row) script {
+	onto := make([]string, 0, len(selected.owners))
+	for _, owner := range selected.owners {
+		onto = append(onto, currentBranch(owner)+" of "+owner)
+	}
+
+	return ask("take "+selected.name+" onto "+strings.Join(onto, ", "),
+		"including commits that failed the check", "take", selected)
+}
+
+func remove(selected row) script {
+	return ask("remove "+selected.name+" from "+strings.Join(selected.owners, ", "),
+		"discarding uncollected work", "remove", selected)
+}
+
+// ask runs the operation on y, and with --force on f.
+func ask(question, force, verb string, selected row) script {
+	return func(term *session) error {
+		args := append([]string{handoffCommand, verb}, selected.target...)
+
+		switch term.ask(question + "? [y/N, f: --force, " + force + "]") {
+		case "y":
+		case "f":
 			args = append(args, "--force")
-			prompt += ", discarding uncollected work"
+		default:
+			return errDeclined
 		}
 
-		return model.ask(prompt, func(m Model) (Model, tea.Cmd) {
-			return m.background("remove "+entry.Name, entry.Owner, args...)
-		})
-	})
-}
-
-func (m Model) ask(prompt string, run func(Model) (Model, tea.Cmd)) (Model, tea.Cmd) {
-	m.mode, m.confirm = modeConfirm, confirmation{prompt: prompt + "? [y/N]", run: run}
-
-	return m, nil
+		return term.chelly("", args...)
+	}
 }
 
 // currentBranch names what take would commit onto.
@@ -146,72 +131,4 @@ func currentBranch(dir string) string {
 	}
 
 	return strings.TrimSpace(string(out))
-}
-
-func (m Model) runClone() (Model, tea.Cmd) {
-	entry, ok := m.selected()
-	if !ok || entry.Clone == "" {
-		m.status = "no clone selected"
-
-		return m, nil
-	}
-
-	return m, m.terminal("run in "+entry.Name, entry.Clone, pauseOnFailure, "run")
-}
-
-func (m Model) runSession() (Model, tea.Cmd) {
-	entry, ok := m.selected()
-	if !ok {
-		m.status = "no clone selected"
-
-		return m, nil
-	}
-
-	return m, m.terminal("run --handoff "+entry.Name, "", pauseOnFailure, "run", "--handoff", entry.Name)
-}
-
-// listPulls lists the pull requests of the repository the screen started
-// in, or else of the selected clone's repository.
-func (m Model) listPulls() (Model, tea.Cmd) {
-	repo := m.opts.Repo
-	if entry, ok := m.selected(); repo == "" && ok {
-		repo = entry.Owner
-	}
-
-	if repo == "" {
-		m.status = "start in a repository or select a clone to list pull requests"
-
-		return m, nil
-	}
-
-	m.busy = "pull requests"
-	gh := m.opts.GH
-
-	return m, func() tea.Msg {
-		pulls, err := handoff.ListPullRequests(context.Background(), repo, gh, pullLimit)
-
-		return pullsMsg{repo: repo, pulls: pulls, err: err}
-	}
-}
-
-func (m Model) pullKey(key string) (Model, tea.Cmd) {
-	switch key {
-	case "j", "down":
-		m.pullCursor = max(0, min(m.pullCursor+1, len(m.pulls)-1))
-	case "k", "up":
-		m.pullCursor = max(0, m.pullCursor-1)
-	case "esc", "q":
-		m.mode = modeList
-	case "enter":
-		if m.pullCursor >= len(m.pulls) || m.busy != "" {
-			return m, nil
-		}
-
-		m.mode = modeList
-		number := strconv.Itoa(m.pulls[m.pullCursor].Number)
-
-		return m.background("create --pr "+number, m.pullRepo, "handoff", "create", "--pr", number)
-	}
-
-	return m, nil
 }

@@ -18,7 +18,6 @@ package tui
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 
@@ -29,42 +28,27 @@ import (
 const (
 	columnGap = 2
 	shortHead = 12
-	minOutput = 3
 	minTable  = 2
 )
 
 // View draws the screen. With a known height, the table scrolls to keep
-// the selected row, and the prompt, status, and help stay on screen.
+// the selected row, and the status and help stay on screen.
 func (m Model) View() tea.View {
-	title := "chelly handoffs"
-	if m.busy != "" {
-		title += "  [" + m.busy + "…]"
+	title := "chelly handoffs by name"
+	if m.view == viewClones {
+		title = "chelly handoff clones"
 	}
 
 	top := []string{title, ""}
-	body, current := m.entryRows(), m.cursor+1
-
-	if m.mode == modePulls {
-		top = append(top, "pull requests of "+m.pullRepo)
-		body, current = m.pullRows(), m.pullCursor+1
-	}
-
-	bottom := []string{""}
-	if m.mode == modeConfirm {
-		bottom = append(bottom, m.confirm.prompt)
-	} else if m.status != "" {
-		bottom = append(bottom, m.status)
-	}
-
-	output, help := m.output, []string{"", m.help()}
+	rows := m.rows()
+	body := m.table(rows)
+	bottom := []string{"", m.status, help}
 
 	if m.height > 0 {
-		room := m.height - len(top) - len(bottom) - len(help)
-		output = output[len(output)-min(len(output), max(minOutput, room-len(body))):]
-		body = window(body, current, room-len(output))
+		body = window(body, m.cursor(rows)+1, m.height-len(top)-len(bottom))
 	}
 
-	lines := slices.Concat(top, body, bottom, output, help)
+	lines := slices.Concat(top, body, bottom)
 	for i, line := range lines {
 		lines[i] = m.fit(line)
 	}
@@ -73,6 +57,23 @@ func (m Model) View() tea.View {
 	view.AltScreen = true
 
 	return view
+}
+
+func (m Model) table(rows []row) []string {
+	if len(rows) == 0 {
+		return []string{"no clones"}
+	}
+
+	cells := [][]string{{"NAME", "STATE", "REPOSITORIES"}}
+	if m.view == viewClones {
+		cells = [][]string{{"REPO", "NAME", "STATE", "HEAD", "BRANCH"}}
+	}
+
+	for _, r := range rows {
+		cells = append(cells, r.cells)
+	}
+
+	return table(cells, m.cursor(rows)+1)
 }
 
 // window keeps the header line and the rows around current that fit in room.
@@ -86,40 +87,6 @@ func window(lines []string, current, room int) []string {
 	start := min(max(1, current-rows+1), len(lines)-rows)
 
 	return append([]string{lines[0]}, lines[start:start+rows]...)
-}
-
-func (m Model) entryRows() []string {
-	if len(m.entries) == 0 {
-		return []string{"no clones"}
-	}
-
-	rows := [][]string{{"REPO", "NAME", "STATE", "HEAD", "BRANCH"}}
-	for _, entry := range m.entries {
-		rows = append(rows, []string{
-			entry.Repo, entry.Name, string(entry.State), entry.Head[:min(len(entry.Head), shortHead)], entry.Branch,
-		})
-	}
-
-	return table(rows, m.cursor+1)
-}
-
-func (m Model) pullRows() []string {
-	if len(m.pulls) == 0 {
-		return []string{"no open pull requests"}
-	}
-
-	rows := [][]string{{"#", "TITLE", "AUTHOR", "BRANCH", ""}}
-
-	for _, pull := range m.pulls {
-		draft := ""
-		if pull.IsDraft {
-			draft = "draft"
-		}
-
-		rows = append(rows, []string{"#" + strconv.Itoa(pull.Number), pull.Title, pull.Author.Login, pull.Branch, draft})
-	}
-
-	return table(rows, m.pullCursor+1)
 }
 
 // table pads the cells to the display width of their columns and marks
@@ -153,23 +120,6 @@ func table(rows [][]string, current int) []string {
 	}
 
 	return lines
-}
-
-func (m Model) help() string {
-	switch m.mode {
-	case modeConfirm:
-		return "y confirm  any other key cancels"
-	case modePulls:
-		return "enter create clone  j/k move  esc back"
-	case modeList:
-	}
-
-	parts := make([]string, 0, len(helpOrder))
-	for _, key := range helpOrder {
-		parts = append(parts, key+" "+listKeys[key].help)
-	}
-
-	return strings.Join(parts, "  ")
 }
 
 // fit cleans a line and cuts it to the terminal width.

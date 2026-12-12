@@ -21,6 +21,8 @@ package tui
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/Warashi/chelly/internal/handoff"
@@ -49,38 +51,23 @@ func Run(ctx context.Context, opts Options) error {
 	return nil
 }
 
-// loading is what the screen shows as busy while the list is read.
-const loading = "loading"
-
-type mode int
+type view int
 
 const (
-	modeList mode = iota
-	modeConfirm
-	modePulls
+	viewNames view = iota
+	viewClones
 )
 
-// Model is the state of the screen.
+// Model is the state of the screen. The selection is the key of a row, not
+// its index, so that it stays on the same row when the list is read again.
 type Model struct {
-	opts       Options
-	mode       mode
-	entries    []handoff.Entry
-	cursor     int
-	pulls      []handoff.PullRequest
-	pullRepo   string
-	pullCursor int
-	confirm    confirmation
-	busy       string
-	status     string
-	output     []string
-	width      int
-	height     int
-}
-
-// confirmation is an operation waiting for y.
-type confirmation struct {
-	prompt string
-	run    func(Model) (Model, tea.Cmd)
+	opts     Options
+	entries  []handoff.Entry
+	view     view
+	selected string
+	status   string
+	width    int
+	height   int
 }
 
 // New returns the screen, loading the clones first.
@@ -89,10 +76,7 @@ func New(opts Options) Model {
 		opts.Exec = tea.Exec
 	}
 
-	return Model{
-		opts: opts, mode: modeList, entries: nil, cursor: 0, pulls: nil, pullRepo: "", pullCursor: 0,
-		confirm: confirmation{prompt: "", run: nil}, busy: loading, status: "", output: nil, width: 0, height: 0,
-	}
+	return Model{opts: opts, entries: nil, view: viewNames, selected: "", status: "", width: 0, height: 0}
 }
 
 // Init loads the clones.
@@ -108,25 +92,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case listedMsg:
-		m.busy = ""
 		if msg.err != nil {
 			m.status = "list failed: " + msg.err.Error()
 		} else {
 			m.entries = msg.entries
-			m.cursor = max(0, min(m.cursor, len(m.entries)-1))
 		}
 	case finishedMsg:
-		m.busy, m.status, m.output = "", result(msg.title, msg.err), msg.output
-		m.busy = loading
+		m.status = msg.status
 
 		return m, m.listCmd()
-	case pullsMsg:
-		m.busy = ""
-		if msg.err != nil {
-			m.status = "pull requests failed: " + msg.err.Error()
-		} else {
-			m.mode, m.pulls, m.pullRepo, m.pullCursor = modePulls, msg.pulls, msg.repo, 0
-		}
 	case tea.KeyPressMsg:
 		return m.key(msg.String())
 	}
@@ -134,52 +108,165 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func result(title string, err error) string {
-	if err != nil {
-		return title + ": " + err.Error()
-	}
-
-	return title + ": done"
-}
-
 func (m Model) key(key string) (Model, tea.Cmd) {
-	if key == "ctrl+c" {
+	if key == "ctrl+c" || key == "q" {
 		return m, tea.Quit
 	}
 
-	switch m.mode {
-	case modeConfirm:
-		m.mode = modeList
-		if key == "y" {
-			return m.confirm.run(m)
+	if move, ok := listKeys[key]; ok {
+		return move(m), nil
+	}
+
+	if run, ok := rowKeys[key]; ok {
+		current, ok := m.current()
+		if !ok {
+			m.status = "no clone selected"
+
+			return m, nil
 		}
 
-		m.status = "cancelled"
-
-		return m, nil
-	case modePulls:
-		return m.pullKey(key)
-	case modeList:
+		return run(m, current)
 	}
 
-	action, ok := listKeys[key]
-	if !ok {
-		return m, nil
-	}
-
-	if m.busy != "" && !action.whileBusy {
-		m.status = "wait for " + m.busy
-
-		return m, nil
-	}
-
-	return action.run(m)
+	return m, nil
 }
 
-func (m Model) selected() (handoff.Entry, bool) {
-	if m.cursor < 0 || m.cursor >= len(m.entries) {
-		return handoff.Entry{}, false //nolint:exhaustruct // no entry
+// row is one line of the list with what the operations need of it.
+type row struct {
+	key   string
+	cells []string
+	name  string
+	// owners are the repositories holding the clones; empty when none is known.
+	owners []string
+	// target selects the clones of the row for chelly handoff.
+	target []string
+	// runDir and runArgs start a session on the clones.
+	runDir  string
+	runArgs []string
+}
+
+// rows returns the rows of the view: one per name, standing for its clones
+// in every repository, or one per clone.
+func (m Model) rows() []row {
+	if m.view == viewClones {
+		return m.cloneRows()
 	}
 
-	return m.entries[m.cursor], true
+	return m.nameRows()
+}
+
+func (m Model) cloneRows() []row {
+	rows := make([]row, 0, len(m.entries))
+
+	for _, entry := range m.entries {
+		current := row{
+			key:   entry.Clone,
+			cells: []string{entry.Repo, entry.Name, string(entry.State), short(entry.Head), entry.Branch},
+			name:  entry.Name, owners: nil, target: nil, runDir: entry.Clone, runArgs: nil,
+		}
+
+		if entry.Owner != "" {
+			current.owners = []string{entry.Owner}
+			current.target = []string{"--repo", entry.Owner, entry.Name}
+		}
+
+		rows = append(rows, current)
+	}
+
+	return rows
+}
+
+func (m Model) nameRows() []row {
+	var names []string
+
+	for _, entry := range m.entries {
+		if !slices.Contains(names, entry.Name) {
+			names = append(names, entry.Name)
+		}
+	}
+
+	slices.Sort(names)
+
+	rows := make([]row, 0, len(names))
+
+	for _, name := range names {
+		var repos, states, owners []string
+
+		for _, entry := range m.entries {
+			if entry.Name != name {
+				continue
+			}
+
+			repos = append(repos, entry.Repo)
+
+			if !slices.Contains(states, string(entry.State)) {
+				states = append(states, string(entry.State))
+			}
+
+			if entry.Owner != "" {
+				owners = append(owners, entry.Owner)
+			}
+		}
+
+		current := row{
+			key: name, cells: []string{name, strings.Join(states, ","), strings.Join(repos, " ")},
+			name: name, owners: owners, target: nil, runDir: "", runArgs: []string{"--handoff", name},
+		}
+
+		if len(owners) > 0 {
+			current.target = []string{"--every-repo", name}
+		}
+
+		rows = append(rows, current)
+	}
+
+	return rows
+}
+
+func short(head string) string {
+	return head[:min(len(head), shortHead)]
+}
+
+// cursor is the index of the selected row, or the first row when the
+// selected one is gone.
+func (m Model) cursor(rows []row) int {
+	return max(0, slices.IndexFunc(rows, func(r row) bool { return r.key == m.selected }))
+}
+
+func (m Model) current() (row, bool) {
+	rows := m.rows()
+	if len(rows) == 0 {
+		return row{}, false //nolint:exhaustruct // no row
+	}
+
+	return rows[m.cursor(rows)], true
+}
+
+func (m Model) move(delta int) Model {
+	if rows := m.rows(); len(rows) > 0 {
+		m.selected = rows[max(0, min(m.cursor(rows)+delta, len(rows)-1))].key
+	}
+
+	return m
+}
+
+// switchView keeps the selection on what the selected row stands for.
+func (m Model) switchView() Model {
+	current, ok := m.current()
+	m.view = 1 - m.view
+
+	if ok {
+		m.selected = current.name
+		if m.view == viewClones {
+			for _, r := range m.rows() {
+				if r.name == current.name {
+					m.selected = r.key
+
+					break
+				}
+			}
+		}
+	}
+
+	return m
 }
