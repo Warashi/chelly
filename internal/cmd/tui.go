@@ -25,6 +25,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/Warashi/chelly/internal/config"
 	"github.com/Warashi/chelly/internal/tui"
@@ -80,9 +81,13 @@ func newTUICommand() *cobra.Command {
 				return name == config.DefaultProfile
 			})
 
+			agent := &screenAgent{mu: sync.Mutex{}, agent: nil}
+			defer agent.Close()
+
 			return tui.Run(cobraCmd.Context(), tui.Options{
 				Self: self, GH: ghProgram, Repo: startRepo(cobraCmd.Context()), GhqRoots: ghqRoots(cobraCmd.Context()),
 				Profiles: profiles, Workspaces: slices.Sorted(maps.Keys(cfg.Workspaces)), Exec: nil,
+				StartAgent: func() ([]string, error) { return agent.start(cobraCmd.Context(), cfg) },
 			})
 		},
 	}

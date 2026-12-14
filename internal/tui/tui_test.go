@@ -18,6 +18,7 @@ package tui_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -64,6 +65,7 @@ func newFixture(t *testing.T, names ...string) *fixture {
 		t: t, owners: nil, list: filepath.Join(dir, "list.json"), log: filepath.Join(dir, "calls"), input: "\n",
 		opts: tui.Options{
 			Self: filepath.Join(dir, "chelly"), GH: "", Repo: "", GhqRoots: nil, Profiles: nil, Workspaces: nil, Exec: nil,
+			StartAgent: nil,
 		},
 	}
 	fix.opts.Exec = fix.runAtOnce
@@ -111,6 +113,7 @@ func TestMain(m *testing.M) {
 
 	for path, script := range map[string]string{
 		fakeChelly: "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s|%s\\n' \"$PWD\" \"$*\" >> \"$d/calls\"\n" +
+			"[ -z \"$CHELLY_HANDOFF_AGENT_CONTAINER\" ] || printf '%s\\n' \"$*\" >> \"$d/agent\"\n" +
 			"case \"$*\" in 'handoff list --all --json') echo hook >&2; cat \"$d/list.json\" ;; *failing*) exit 3 ;; esac\n",
 		fakeGH: "#!/bin/sh\ncat \"$(dirname \"$0\")/pulls.json\"\n",
 	} {
@@ -237,7 +240,9 @@ func TestQuitKeys(t *testing.T) {
 	t.Parallel()
 
 	for _, key := range []tea.KeyPressMsg{letter("q"), press('c', "", tea.ModCtrl)} {
-		opts := tui.Options{Self: "", GH: "", Repo: "", GhqRoots: nil, Profiles: nil, Workspaces: nil, Exec: nil}
+		opts := tui.Options{
+			Self: "", GH: "", Repo: "", GhqRoots: nil, Profiles: nil, Workspaces: nil, Exec: nil, StartAgent: nil,
+		}
 
 		_, cmd := tui.New(opts).Update(key)
 		if cmd == nil || cmd() != tea.Quit() {
@@ -593,4 +598,41 @@ func withoutDirs(calls string) string {
 	}
 
 	return out.String()
+}
+
+func TestHandoffCommandsRunInTheStartedAgent(t *testing.T) {
+	t.Parallel()
+
+	fix := newFixture(t, "topic")
+	fix.opts.StartAgent = func() ([]string, error) { return []string{"CHELLY_HANDOFF_AGENT_CONTAINER=shared"}, nil }
+
+	model := fix.start()
+	model = settle(model.Update(letter("u")))
+	model = settle(model.Update(letter("r")))
+	settle(model.Update(letter("r")))
+
+	out, err := os.ReadFile(filepath.Join(filepath.Dir(fix.log), "agent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := string(out)
+	if !strings.HasPrefix(got, "handoff list --all --json\n") || !strings.Contains(got, "handoff update ") ||
+		strings.Contains(got, "run ") {
+		t.Errorf("commands given the agent = %q, want list and update, not run", got)
+	}
+}
+
+func TestListsWithoutTheAgentWhenItFailsToStart(t *testing.T) {
+	t.Parallel()
+
+	fix := newFixture(t, "topic")
+	fix.opts.StartAgent = func() ([]string, error) {
+		return nil, errors.New("image not found") //nolint:err113 // a test error
+	}
+
+	got := screen(fix.start())
+	if !strings.Contains(got, "topic") || !strings.Contains(got, "image not found") {
+		t.Errorf("screen = %q, want the list and why the agent did not start", got)
+	}
 }

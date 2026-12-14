@@ -17,8 +17,12 @@ limitations under the License.
 package cmd
 
 import (
+	"context"
+	"fmt"
 	"testing"
 	"time"
+
+	"github.com/Warashi/chelly/internal/config"
 )
 
 // SetExecContainer replaces the exec of the container runtime for the test.
@@ -39,6 +43,22 @@ func SetBusyWait(t *testing.T, wait time.Duration) {
 	busyWait = wait
 
 	t.Cleanup(func() { busyWait = previous })
+}
+
+// StartSharedAgent starts the agent container chelly tui shares and returns
+// the environment pointing at it with what ends it.
+func StartSharedAgent(ctx context.Context) ([]string, func(), error) {
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		return nil, nil, fmt.Errorf("loading config: %w", err)
+	}
+
+	agent, err := startSharedAgent(ctx, cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return agent.Env(), agent.Close, nil
 }
 
 // ErrNoTerminal is returned by tui without a terminal.

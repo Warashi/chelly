@@ -41,13 +41,36 @@ type finishedMsg struct {
 	status string
 }
 
+type agentMsg struct {
+	env []string
+	err error
+}
+
+// agentCmd starts the agent before the first list, which would otherwise
+// start one of its own.
+func (m Model) agentCmd() tea.Cmd {
+	start := m.opts.StartAgent
+
+	return func() tea.Msg {
+		if start == nil {
+			return agentMsg{env: nil, err: nil}
+		}
+
+		env, err := start()
+
+		return agentMsg{env: env, err: err}
+	}
+}
+
 // listCmd reads handoff list --all --json. Only stdout is parsed, because
 // pre_run commands of the handoff profile write to stderr.
 func (m Model) listCmd() tea.Cmd {
-	self := m.opts.Self
+	self, env := m.opts.Self, m.agentEnv
 
 	return func() tea.Msg {
 		cmd := exec.CommandContext(context.Background(), self, "handoff", "list", "--all", "--json")
+
+		cmd.Env = append(os.Environ(), env...)
 
 		var stdout, stderr bytes.Buffer
 
@@ -76,10 +99,13 @@ type script func(*session) error
 // session is the terminal a script runs on.
 type session struct {
 	self string
-	in   io.Reader
-	line *bufio.Reader
-	out  io.Writer
-	err  io.Writer
+	// agentEnv goes to the chelly handoff commands only: a session started
+	// with chelly run must not see the agent.
+	agentEnv []string
+	in       io.Reader
+	line     *bufio.Reader
+	out      io.Writer
+	err      io.Writer
 }
 
 // chelly runs chelly in dir, or where the screen started when dir is empty.
@@ -88,6 +114,10 @@ func (s *session) chelly(dir string, args ...string) error {
 
 	cmd := exec.CommandContext(context.Background(), s.self, args...) //nolint:gosec // chelly itself
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, s.out, s.err
+
+	if len(args) > 0 && args[0] == handoffCommand {
+		cmd.Env = append(os.Environ(), s.agentEnv...)
+	}
 
 	// Any other reader would be copied into a pipe in the background,
 	// taking the answers to the questions that follow.
@@ -110,7 +140,9 @@ func (s *session) ask(question string) string {
 // is gone once the screen returns, so it waits for Enter unless the script
 // was declined, which the user has just seen.
 func (m Model) terminal(title string, run script) tea.Cmd {
-	command := &terminalCommand{self: m.opts.Self, run: run, in: nil, out: io.Discard, err: io.Discard}
+	command := &terminalCommand{
+		self: m.opts.Self, agentEnv: m.agentEnv, run: run, in: nil, out: io.Discard, err: io.Discard,
+	}
 
 	return m.opts.Exec(command, func(err error) tea.Msg {
 		switch {
@@ -125,11 +157,12 @@ func (m Model) terminal(title string, run script) tea.Cmd {
 }
 
 type terminalCommand struct {
-	self string
-	run  script
-	in   io.Reader
-	out  io.Writer
-	err  io.Writer
+	self     string
+	agentEnv []string
+	run      script
+	in       io.Reader
+	out      io.Writer
+	err      io.Writer
 }
 
 func (c *terminalCommand) SetStdin(r io.Reader)  { c.in = r }
@@ -137,7 +170,7 @@ func (c *terminalCommand) SetStdout(w io.Writer) { c.out = w }
 func (c *terminalCommand) SetStderr(w io.Writer) { c.err = w }
 
 func (c *terminalCommand) Run() error {
-	terminal := &session{self: c.self, in: c.in, line: bufio.NewReader(c.in), out: c.out, err: c.err}
+	terminal := &session{self: c.self, agentEnv: c.agentEnv, in: c.in, line: bufio.NewReader(c.in), out: c.out, err: c.err}
 
 	err := c.run(terminal)
 	if errors.Is(err, errDeclined) {

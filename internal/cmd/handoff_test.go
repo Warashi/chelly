@@ -75,9 +75,17 @@ func newHandoffRepo(t *testing.T) (string, string) {
 func setHandoffEnv(t *testing.T) {
 	t.Helper()
 
-	podman, _ := fakePodman(t, execAfterImage)
+	setHandoffEnvWith(t, execAfterImage, "")
+}
+
+// setHandoffEnvWith fakes the runtime with body, adds config to the
+// configuration, and returns the log of the runtime calls.
+func setHandoffEnvWith(t *testing.T, body, config string) string {
+	t.Helper()
+
+	podman, calls := fakePodman(t, body)
 	configHome := t.TempDir()
-	writeConfigFile(t, filepath.Join(configHome, "chelly"), `container_cmd = "`+podman+`"`)
+	writeConfigFile(t, filepath.Join(configHome, "chelly"), `container_cmd = "`+podman+`"`+"\n"+config)
 
 	for name, value := range map[string]string{
 		"XDG_CONFIG_HOME":     configHome,
@@ -90,6 +98,8 @@ func setHandoffEnv(t *testing.T) {
 	} {
 		t.Setenv(name, value)
 	}
+
+	return calls
 }
 
 func runHandoff(t *testing.T, args ...string) (string, error) {

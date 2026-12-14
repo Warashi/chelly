@@ -45,6 +45,10 @@ type Options struct {
 	Workspaces []string
 	// Exec hands the terminal to a command; nil means tea.Exec.
 	Exec func(tea.ExecCommand, tea.ExecCallback) tea.Cmd
+	// StartAgent starts one agent container for the chelly handoff commands
+	// of the screen and returns the environment that has them use it; nil
+	// leaves each command to start its own.
+	StartAgent func() ([]string, error)
 }
 
 // Run shows the screen until the user quits.
@@ -69,6 +73,7 @@ const (
 // its index, so that it stays on the same row when the list is read again.
 type Model struct {
 	opts     Options
+	agentEnv []string
 	entries  []handoff.Entry
 	repos    []string
 	marked   []string
@@ -88,14 +93,14 @@ func New(opts Options) Model {
 	}
 
 	return Model{
-		opts: opts, entries: nil, repos: nil, marked: nil, view: viewNames, selected: "", menu: nil, picker: nil,
-		status: "", width: 0, height: 0,
+		opts: opts, agentEnv: nil, entries: nil, repos: nil, marked: nil, view: viewNames, selected: "", menu: nil,
+		picker: nil, status: "", width: 0, height: 0,
 	}
 }
 
-// Init loads the clones and the repositories.
+// Init loads the clones, after starting the agent, and the repositories.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.listCmd(), m.reposCmd())
+	return tea.Batch(m.agentCmd(), m.reposCmd())
 }
 
 // Update handles one message.
@@ -105,6 +110,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+	case agentMsg:
+		m.agentEnv = msg.env
+		if msg.err != nil {
+			m.status = "shared agent failed, each operation starts its own: " + msg.err.Error()
+		}
+
+		return m, m.listCmd()
 	case listedMsg:
 		if msg.err != nil {
 			m.status = "list failed: " + msg.err.Error()

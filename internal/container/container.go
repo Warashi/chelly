@@ -115,6 +115,13 @@ func RunArgs(cfg RunConfig, workDir string, isTTY bool, userArgs []string, autoM
 	return args
 }
 
+// ExecArgs returns the argument slice that runs userArgs in the running
+// container name, in workdir. Podman, Docker, and Apple container all spell
+// these flags the same way.
+func ExecArgs(name, workdir string, userArgs []string) []string {
+	return append([]string{"exec", "--interactive", "--workdir", workdir, name}, userArgs...)
+}
+
 func appendMount(args []string, seen map[string]struct{}, mount string) []string {
 	if _, ok := seen[mount]; ok {
 		return args

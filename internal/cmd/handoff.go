@@ -693,10 +693,17 @@ type containerAgent struct {
 	cfg       config.Config
 	extraArgs []string
 	envFiles  []string
-	stderr    io.Writer
+	// shared names a running container that scripts run in with exec, set
+	// up by whoever started it; empty starts a container for each script.
+	shared string
+	stderr io.Writer
 }
 
 func newContainerAgent(ctx context.Context, cfg config.Config, stderr io.Writer) (containerAgent, error) {
+	if shared := os.Getenv(sharedAgentEnv); shared != "" {
+		return containerAgent{cfg: cfg, extraArgs: nil, envFiles: nil, shared: shared, stderr: stderr}, nil
+	}
+
 	extraArgs, err := validateRunConfig(cfg)
 	if err != nil {
 		return containerAgent{}, err
@@ -726,7 +733,7 @@ func newContainerAgent(ctx context.Context, cfg config.Config, stderr io.Writer)
 	}
 
 	return containerAgent{
-		cfg: cfg, extraArgs: append(extraArgs, profile.RunArgs...), envFiles: envFiles, stderr: stderr,
+		cfg: cfg, extraArgs: append(extraArgs, profile.RunArgs...), envFiles: envFiles, shared: "", stderr: stderr,
 	}, nil
 }
 
@@ -734,15 +741,13 @@ func (a containerAgent) Run(
 	ctx context.Context, script string, args []string, stdin io.Reader, stdout io.Writer,
 ) error {
 	root := a.cfg.HandoffRoot
-	runArgs := container.RunArgs(container.RunConfig{
-		ContainerCmd:     a.cfg.ContainerCmd,
-		Workdir:          root,
-		Init:             a.cfg.Init,
-		AdditionalMounts: a.cfg.AdditionalMounts,
-		InheritEnv:       withoutOwnerOnly(a.cfg.InheritEnv, func(name string) string { return name }),
-		EnvFiles:         a.envFiles,
-		ExtraArgs:        a.extraArgs,
-	}, root, false, append([]string{"bash", "-euc", script, "bash"}, args...))
+
+	userArgs := append([]string{"bash", "-euc", script, "bash"}, args...)
+
+	runArgs := a.runArgs(userArgs)
+	if a.shared != "" {
+		runArgs = container.ExecArgs(a.shared, root, userArgs)
+	}
 
 	cmd := exec.CommandContext(ctx, a.cfg.ContainerCmd, runArgs...) //nolint:gosec // configured runtime
 	cmd.Dir = root
@@ -760,6 +765,21 @@ func (a containerAgent) Run(
 	}
 
 	return nil
+}
+
+// runArgs starts a container with the handoff root as the current directory.
+func (a containerAgent) runArgs(userArgs []string) []string {
+	root := a.cfg.HandoffRoot
+
+	return container.RunArgs(container.RunConfig{
+		ContainerCmd:     a.cfg.ContainerCmd,
+		Workdir:          root,
+		Init:             a.cfg.Init,
+		AdditionalMounts: a.cfg.AdditionalMounts,
+		InheritEnv:       withoutOwnerOnly(a.cfg.InheritEnv, func(name string) string { return name }),
+		EnvFiles:         a.envFiles,
+		ExtraArgs:        a.extraArgs,
+	}, root, false, userArgs)
 }
 
 func withoutOwnerOnly(entries []string, name func(string) string) []string {

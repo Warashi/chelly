@@ -557,3 +557,14 @@ func TestRun_ReturnsWrappedError(t *testing.T) {
 		t.Fatalf("Run error = %v, want wrapped *exec.ExitError", err)
 	}
 }
+
+func TestExecArgs(t *testing.T) {
+	t.Parallel()
+
+	got := container.ExecArgs("agent", testWorkDir, []string{"bash", "-c", "true"})
+	want := []string{"exec", flagInteractive, flagWorkdir, testWorkDir, "agent", "bash", "-c", "true"}
+
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ExecArgs() = %v, want %v", got, want)
+	}
+}
