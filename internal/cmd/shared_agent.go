@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Warashi/chelly/internal/config"
@@ -87,6 +88,9 @@ func startSharedAgent(ctx context.Context, cfg config.Config) (*sharedAgent, err
 		return name
 	})
 	cmd.Stdout, cmd.Stderr = io.Discard, &logs
+	// Its own process group keeps the Ctrl+C typed during an operation, which
+	// goes to the whole foreground group, from ending the container.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} //nolint:exhaustruct // the fields differ by platform
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -140,7 +144,9 @@ func (s *sharedAgent) waitRunning(ctx context.Context, cfg config.Config, done <
 
 	for {
 		args := container.ExecArgs(s.name, cfg.HandoffRoot, []string{"true"})
-		if exec.CommandContext(ctx, cfg.ContainerCmd, args...).Run() == nil { //nolint:gosec // configured runtime
+
+		out, err := exec.CommandContext(ctx, cfg.ContainerCmd, args...).CombinedOutput() //nolint:gosec // configured runtime
+		if err == nil {
 			return nil
 		}
 
@@ -148,7 +154,7 @@ func (s *sharedAgent) waitRunning(ctx context.Context, cfg config.Config, done <
 		case <-done:
 			return errSharedAgentExited
 		case <-ctx.Done():
-			return fmt.Errorf("waiting for the shared agent: %w", ctx.Err())
+			return fmt.Errorf("waiting for the shared agent: %w: exec: %s", ctx.Err(), strings.TrimSpace(string(out)))
 		case <-time.After(sharedAgentPoll):
 		}
 	}
