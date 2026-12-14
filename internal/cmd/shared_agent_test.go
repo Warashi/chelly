@@ -38,10 +38,10 @@ shift
 exec "$@"`
 
 func TestSharedAgent_RunsTheScriptsOfHandoffCommandsInOneContainer(t *testing.T) {
-	root, owner := newHandoffRepo(t)
 	marker := filepath.Join(t.TempDir(), "pre_run")
 	calls := setHandoffEnvWith(t, execInContainer, `[profiles.handoff]
 pre_run = [["sh", "-c", "echo x >> `+marker+`"]]`)
+	root, owner := newHandoffRepo(t)
 
 	t.Setenv("CHELLY_HANDOFF_ROOT", root)
 	t.Chdir(owner)
