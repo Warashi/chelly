@@ -26,6 +26,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"slices"
 	"strings"
 	"sync"
@@ -34,6 +35,7 @@ import (
 
 	"github.com/Warashi/chelly/internal/config"
 	"github.com/Warashi/chelly/internal/container"
+	"github.com/spf13/cobra"
 )
 
 // sharedAgentEnv names a running container that chelly handoff commands run
@@ -189,6 +191,42 @@ func (s *screenAgent) start(ctx context.Context, cfg config.Config) ([]string, e
 	s.agent = agent
 
 	return agent.Env(), nil
+}
+
+func newHandoffAgentCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "agent",
+		Short: "Start one agent container for other handoff commands and keep it until stdin closes",
+		Long: `Start the agent container the handoff commands would each start, print the
+environment that has them use it, and keep it until stdin closes.`,
+		Args:         cobra.NoArgs,
+		SilenceUsage: true,
+		RunE: func(cobraCmd *cobra.Command, _ []string) error {
+			cfg, err := config.LoadConfig()
+			if err != nil {
+				return fmt.Errorf("loading config: %w", err)
+			}
+
+			// A Ctrl+C typed during an operation goes to the whole foreground
+			// process group; the agent ends with stdin instead.
+			signal.Ignore(os.Interrupt)
+
+			agent, err := startSharedAgent(cobraCmd.Context(), cfg)
+			if err != nil {
+				return err
+			}
+
+			defer agent.Close()
+
+			if _, err := fmt.Fprintln(cobraCmd.OutOrStdout(), strings.Join(agent.Env(), "\n")); err != nil {
+				return fmt.Errorf("writing the environment: %w", err)
+			}
+
+			_, _ = io.Copy(io.Discard, cobraCmd.InOrStdin())
+
+			return nil
+		},
+	}
 }
 
 func withLogs(err error, logs *bytes.Buffer) error {

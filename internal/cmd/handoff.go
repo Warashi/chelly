@@ -52,6 +52,7 @@ func newHandoffCommand() *cobra.Command {
 		newHandoffWhereCommand(),
 		newHandoffIDCommand(),
 		newHandoffNameCommand(),
+		newHandoffAgentCommand(),
 	)
 
 	return handoffCmd

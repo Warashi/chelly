@@ -102,6 +102,8 @@ func setHandoffEnvWith(t *testing.T, body, config string) string {
 	return calls
 }
 
+const handoffCommand = "handoff"
+
 func runHandoff(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 
@@ -110,7 +112,7 @@ func runHandoff(t *testing.T, args ...string) (string, error) {
 	rootCmd := cmd.NewRootCommand()
 	rootCmd.SetOut(&stdout)
 	rootCmd.SetErr(io.Discard)
-	rootCmd.SetArgs(append([]string{"handoff"}, args...))
+	rootCmd.SetArgs(append([]string{handoffCommand}, args...))
 
 	err := rootCmd.Execute()
 

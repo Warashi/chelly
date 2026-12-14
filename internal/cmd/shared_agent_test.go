@@ -17,11 +17,14 @@ limitations under the License.
 package cmd_test
 
 import (
+	"bufio"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Warashi/chelly/internal/cmd"
 )
@@ -69,6 +72,62 @@ pre_run = [["sh", "-c", "echo x >> `+marker+`"]]`)
 	if runs != 1 || execs < 2 || hooks != "x\n" {
 		t.Errorf("runs = %d, script execs = %d, pre_run = %q; want one run and one pre_run for every script\n%s",
 			runs, execs, hooks, log)
+	}
+}
+
+func TestHandoffAgent_KeepsTheAgentForOtherCommandsUntilStdinCloses(t *testing.T) {
+	calls := setHandoffEnvWith(t, execInContainer, "")
+	root, owner := newHandoffRepo(t)
+
+	t.Setenv("CHELLY_HANDOFF_ROOT", root)
+	t.Chdir(owner)
+
+	stdin, closeStdin := io.Pipe()
+	stdout, writeStdout := io.Pipe()
+
+	rootCmd := cmd.NewRootCommand()
+	rootCmd.SetIn(stdin)
+	rootCmd.SetOut(writeStdout)
+	rootCmd.SetErr(io.Discard)
+	rootCmd.SetArgs([]string{handoffCommand, "agent"})
+
+	done := make(chan error, 1)
+
+	go func() {
+		done <- rootCmd.Execute()
+
+		_ = writeStdout.Close()
+	}()
+
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil {
+		t.Fatalf("reading the environment: %v", err)
+	}
+
+	name, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+	if !ok || name != "CHELLY_HANDOFF_AGENT_CONTAINER" || value == "" {
+		t.Fatalf("printed %q, want CHELLY_HANDOFF_AGENT_CONTAINER=<container>", line)
+	}
+
+	t.Setenv(name, value)
+
+	if out, err := runHandoff(t, "list", "--all", "--json"); err != nil {
+		t.Fatalf("handoff list: %v\n%s", err, out)
+	}
+
+	_ = closeStdin.Close()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("handoff agent: %v", err)
+		}
+	case <-time.After(time.Minute):
+		t.Fatal("handoff agent did not end with stdin")
+	}
+
+	if log := readFile(t, calls); !strings.Contains(log, " "+value+" bash ") {
+		t.Errorf("runtime calls = %q, want list run in %s", log, value)
 	}
 }
 
