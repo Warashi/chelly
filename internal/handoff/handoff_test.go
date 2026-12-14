@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -612,6 +613,12 @@ func TestWherePrintsTheProjectDirectory(t *testing.T) {
 	}
 }
 
+// listedStates are the states of the handoffs of listFixture.
+var listedStates = map[string]handoff.State{
+	"fetched": handoff.StateFetched, "idle": handoff.StateIdle, "unfetched": handoff.StateUnfetched,
+	"gone": handoff.StateMissing, "stray": handoff.StateOrphan,
+}
+
 // listFixture creates handoffs in every state below one repository.
 func listFixture(t *testing.T) *env {
 	t.Helper()
@@ -658,11 +665,7 @@ func TestListReportsTheStateOfEachHandoff(t *testing.T) {
 		got[entry.Name] = entry.State
 	}
 
-	want := map[string]handoff.State{
-		"fetched": handoff.StateFetched, "idle": handoff.StateIdle, "unfetched": handoff.StateUnfetched,
-		"gone": handoff.StateMissing, "stray": handoff.StateOrphan,
-	}
-	if fmt.Sprint(got) != fmt.Sprint(want) {
+	if want := listedStates; fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("states = %v, want %v", got, want)
 	}
 }
@@ -679,5 +682,68 @@ func TestListAllFindsClonesAndTheirOwners(t *testing.T) {
 
 	if len(all) != 4 || all[0].Repo != "example.com/o/repo" || all[0].Owner != testEnv.owner {
 		t.Errorf("List all = %+v, want the 4 clones with their owner", all)
+	}
+
+	got := map[string]handoff.State{}
+	for _, entry := range all {
+		got[entry.Name] = entry.State
+	}
+
+	// --all lists clones, so the one that is gone is not among them.
+	want := maps.Clone(listedStates)
+	delete(want, "gone")
+
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("states = %v, want %v", got, want)
+	}
+}
+
+// ownerGitCalls counts the Git commands that list runs in the owner's
+// repository, by putting a git that logs them first on PATH.
+func ownerGitCalls(t *testing.T, testEnv *env, all bool) int {
+	t.Helper()
+
+	dir := t.TempDir()
+	log := filepath.Join(dir, "calls")
+	// The git it runs is found on PATH without this directory: a git that is
+	// itself a wrapper may look for the next git on PATH.
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + log + "\nPATH=${PATH#" + dir + ":} exec git \"$@\"\n"
+
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o700); err != nil { //nolint:gosec // an executable
+		t.Fatal(err)
+	}
+
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+
+	if _, err := testEnv.handoffs().List(context.Background(), all); err != nil {
+		t.Fatalf("List: %v", err)
+	}
+
+	out, err := os.ReadFile(log) //nolint:gosec // a file of the test
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return strings.Count(string(out), "-C "+testEnv.owner+" ")
+}
+
+//nolint:paralleltest // ownerGitCalls sets PATH
+func TestListReadsTheOwnerWithAFixedNumberOfGitCommands(t *testing.T) {
+	for _, all := range []bool{false, true} {
+		testEnv := newEnv(t)
+		testEnv.create()
+
+		one := ownerGitCalls(t, testEnv, all)
+
+		for _, name := range []string{"second", "third"} {
+			if err := testEnv.handoffs().Create(context.Background(), name, ""); err != nil {
+				t.Fatalf("Create %s: %v", name, err)
+			}
+		}
+
+		if three := ownerGitCalls(t, testEnv, all); one == 0 || three != one {
+			t.Errorf("all = %v: git commands in the owner = %d for one handoff, %d for three; want the same",
+				all, one, three)
+		}
 	}
 }

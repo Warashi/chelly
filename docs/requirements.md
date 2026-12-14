@@ -101,7 +101,7 @@ Everything that touches a clone runs on the agent side as `bash` in the chelly c
 
 #### `chelly handoff list [--all] [--json]`
 
-List the handoffs of the current repository: those recorded as remotes and those with a clone under `<handoff_root>/<ghq path>`. With `--all`, list every clone under `handoff_root` instead, finding each owner repository below the ghq roots. All clones are inspected in a single agent run. Each entry has a state:
+List the handoffs of the current repository: those recorded as remotes and those with a clone under `<handoff_root>/<ghq path>`. With `--all`, list every clone under `handoff_root` instead, finding each owner repository below the ghq roots. All clones are inspected in a single agent run, and each owner repository is read with the same number of Git commands however many handoffs it has. Each entry has a state:
 
 | State       | Meaning                                                  |
 |-------------|----------------------------------------------------------|
