@@ -64,6 +64,7 @@ Print the effective value of a single configuration key.
 
 - `key`: one of `container_cmd`, `config_home`, `workdir`, `init`, `additional_mounts`, `inherit_env`, `env_files`, `handoff_root`, `handoff_ghq_root`, `handoff_session_directory`, or `runtime_options.<runtime>.<subcommand>`
 - For `additional_mounts`, `inherit_env`, `env_files`, and `runtime_options.<runtime>.<subcommand>`, prints values as a comma-separated string
+- `profiles` and `workspaces` print the sorted names of the configured profiles and workspaces as a comma-separated string; `set` does not accept them
 
 ### `chelly config set <key> <value>`
 

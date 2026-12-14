@@ -20,6 +20,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -168,13 +169,17 @@ func GetConfigValue(cfg Config, key string) (string, error) {
 		keyHandoffRoot:      cfg.HandoffRoot,
 		keyHandoffGhqRoot:   cfg.HandoffGhqRoot,
 		keyHandoffSession:   cfg.HandoffSession,
+		// The names only: their settings are tables that get does not print.
+		keyProfiles:   strings.Join(slices.Sorted(maps.Keys(cfg.Profiles)), ","),
+		keyWorkspaces: strings.Join(slices.Sorted(maps.Keys(cfg.Workspaces)), ","),
 	}
 
 	if value, ok := values[key]; ok {
 		return value, nil
 	}
 
-	return "", fmt.Errorf("%w %q: valid keys are %s", ErrUnknownConfigKey, key, strings.Join(validConfigKeys, ", "))
+	return "", fmt.Errorf("%w %q: valid keys are %s", ErrUnknownConfigKey, key,
+		strings.Join(append(slices.Clone(validConfigKeys), keyProfiles, keyWorkspaces), ", "))
 }
 
 func getRuntimeOptionValue(cfg Config, runtime, subcommand string) (string, error) {

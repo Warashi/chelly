@@ -131,8 +131,11 @@ func TestGetConfigValue(t *testing.T) {
 		HandoffRoot:    testHandoffRoot,
 		HandoffGhqRoot: "",
 		HandoffSession: "",
-		Profiles:       nil,
-		Workspaces:     nil,
+		Profiles: map[string]config.Profile{
+			"web":     {RunArgs: nil, PreRun: nil},
+			"default": {RunArgs: nil, PreRun: nil},
+		},
+		Workspaces: map[string]config.Workspace{"notes": {AdditionalMounts: nil}},
 	}
 
 	cases := []struct {
@@ -150,6 +153,8 @@ func TestGetConfigValue(t *testing.T) {
 		{"handoff_root", testHandoffRoot},
 		{"handoff_ghq_root", ""},
 		{"handoff_session_directory", ""},
+		{"profiles", "default,web"},
+		{"workspaces", "notes"},
 	}
 
 	for _, testCase := range cases {
