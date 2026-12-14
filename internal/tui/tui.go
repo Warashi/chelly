@@ -120,11 +120,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case agentMsg:
 		return m.agentStarted(msg)
 	case listedMsg:
-		if msg.err != nil {
-			m.status = "list failed: " + msg.err.Error()
-		} else {
-			m.entries = msg.entries
-		}
+		return m.listed(msg)
 	case finishedMsg:
 		m.status = msg.status
 
@@ -149,6 +145,24 @@ func (m Model) agentStarted(msg agentMsg) (Model, tea.Cmd) {
 	}
 
 	return m, m.listCmd()
+}
+
+// listed shows the clones. A failure with the agent may be the agent gone,
+// so the list is read again without it, and the operations start their own.
+func (m Model) listed(msg listedMsg) (Model, tea.Cmd) {
+	switch {
+	case msg.err != nil && m.agentEnv != nil:
+		m.agentEnv = nil
+		m.status = "list failed with the shared agent, reading without it: " + msg.err.Error()
+
+		return m, m.listCmd()
+	case msg.err != nil:
+		m.status = "list failed: " + msg.err.Error()
+	default:
+		m.entries = msg.entries
+	}
+
+	return m, nil
 }
 
 // keyPress gives the keys to the filter while it takes input.

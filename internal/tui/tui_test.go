@@ -114,6 +114,7 @@ func TestMain(m *testing.M) {
 	for path, script := range map[string]string{
 		fakeChelly: "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s|%s\\n' \"$PWD\" \"$*\" >> \"$d/calls\"\n" +
 			"[ -z \"$CHELLY_HANDOFF_AGENT_CONTAINER\" ] || printf '%s\\n' \"$*\" >> \"$d/agent\"\n" +
+			"[ \"$CHELLY_HANDOFF_AGENT_CONTAINER\" != gone ] || exit 4\n" +
 			"case \"$*\" in 'handoff list --all --json') echo hook >&2; cat \"$d/list.json\" ;; *failing*) exit 3 ;; esac\n",
 		fakeGH: "#!/bin/sh\ncat \"$(dirname \"$0\")/pulls.json\"\n",
 	} {
@@ -710,5 +711,28 @@ func TestEscapeClearsTheFilter(t *testing.T) {
 		if got := screen(model); !strings.Contains(got, "alpha") || strings.Contains(got, "/año") {
 			t.Errorf("typing = %v: screen after esc = %q, want every row and no filter", typing, got)
 		}
+	}
+}
+
+func TestLeavesAnAgentThatFailsTheList(t *testing.T) {
+	t.Parallel()
+
+	fix := newFixture(t, "topic")
+	fix.opts.StartAgent = func() ([]string, error) { return []string{"CHELLY_HANDOFF_AGENT_CONTAINER=gone"}, nil }
+
+	model := fix.start()
+	if got := screen(model); !strings.Contains(got, "topic") || !strings.Contains(got, "reading without it") {
+		t.Errorf("screen = %q, want the list read without the agent", got)
+	}
+
+	settle(model.Update(letter("u")))
+
+	out, err := os.ReadFile(filepath.Join(filepath.Dir(fix.log), "agent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := string(out); got != "handoff list --all --json\n" {
+		t.Errorf("commands given the agent = %q, want only the failed list", got)
 	}
 }
