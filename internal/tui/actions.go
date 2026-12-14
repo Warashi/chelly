@@ -61,14 +61,16 @@ var rowKeys = map[string]func(Model, row) (Model, tea.Cmd){
 	},
 }
 
+const keyEscape = "esc"
+
 const (
 	handoffCommand = "handoff"
 	runCommand     = "run"
 )
 
 const (
-	help     = "f fetch  l log  t take  u update  s send  x remove  r run  tab next view  q quit"
-	repoHelp = "space mark  c create  p pull requests  tab next view  q quit"
+	help     = "f fetch  l log  t take  u update  s send  x remove  r run  / filter  tab next view  q quit"
+	repoHelp = "space mark  c create  p pull requests  / filter  tab next view  q quit"
 )
 
 func handoffOp(verb string, operation func(row) script) func(Model, row) (Model, tea.Cmd) {

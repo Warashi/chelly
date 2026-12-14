@@ -50,7 +50,7 @@ func (m Model) pickerKey(key string) (Model, tea.Cmd) {
 		}
 
 		return current.done(m, current.cursor)
-	case "esc", "q":
+	case keyEscape, "q":
 		m.picker = nil
 
 		return m, nil

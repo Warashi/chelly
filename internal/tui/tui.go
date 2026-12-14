@@ -79,13 +79,16 @@ type Model struct {
 	// reposAsked is set once the repositories are being found.
 	reposAsked bool
 	marked     []string
-	view       view
-	selected   string
-	menu       *menu
-	picker     *picker
-	status     string
-	width      int
-	height     int
+	// filter narrows the rows; filtering means it takes the keys typed.
+	filter    string
+	filtering bool
+	view      view
+	selected  string
+	menu      *menu
+	picker    *picker
+	status    string
+	width     int
+	height    int
 }
 
 // New returns the screen, loading the clones first.
@@ -95,8 +98,8 @@ func New(opts Options) Model {
 	}
 
 	return Model{
-		opts: opts, agentEnv: nil, entries: nil, repos: nil, reposAsked: false, marked: nil, view: viewNames,
-		selected: "", menu: nil, picker: nil, status: "", width: 0, height: 0,
+		opts: opts, agentEnv: nil, entries: nil, repos: nil, reposAsked: false, marked: nil, filter: "",
+		filtering: false, view: viewNames, selected: "", menu: nil, picker: nil, status: "", width: 0, height: 0,
 	}
 }
 
@@ -115,12 +118,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case agentMsg:
-		m.agentEnv = msg.env
-		if msg.err != nil {
-			m.status = "shared agent failed, each operation starts its own: " + msg.err.Error()
-		}
-
-		return m, m.listCmd()
+		return m.agentStarted(msg)
 	case listedMsg:
 		if msg.err != nil {
 			m.status = "list failed: " + msg.err.Error()
@@ -136,10 +134,30 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case pullsMsg:
 		return m.pickPull(msg), nil
 	case tea.KeyPressMsg:
-		return m.key(msg.String())
+		return m.keyPress(msg)
 	}
 
 	return m, nil
+}
+
+// agentStarted keeps what the handoff commands need to use the agent and
+// lists the clones with it.
+func (m Model) agentStarted(msg agentMsg) (Model, tea.Cmd) {
+	m.agentEnv = msg.env
+	if msg.err != nil {
+		m.status = "shared agent failed, each operation starts its own: " + msg.err.Error()
+	}
+
+	return m, m.listCmd()
+}
+
+// keyPress gives the keys to the filter while it takes input.
+func (m Model) keyPress(msg tea.KeyPressMsg) (Model, tea.Cmd) {
+	if m.filtering && m.menu == nil && m.picker == nil {
+		return m.filterKey(msg)
+	}
+
+	return m.key(msg.String())
 }
 
 func (m Model) key(key string) (Model, tea.Cmd) {
@@ -155,16 +173,12 @@ func (m Model) key(key string) (Model, tea.Cmd) {
 		return m.pickerKey(key)
 	}
 
-	if key == "q" {
-		return m, tea.Quit
+	if next, cmd, ok := m.screenKey(key); ok {
+		return next, cmd
 	}
 
 	if move, ok := listKeys[key]; ok {
 		return move(m), nil
-	}
-
-	if key == "tab" {
-		return m.nextView()
 	}
 
 	keys := rowKeys
@@ -189,6 +203,22 @@ func (m Model) key(key string) (Model, tea.Cmd) {
 	return m, nil
 }
 
+// screenKey handles the keys that work on the screen, not on a row.
+func (m Model) screenKey(key string) (Model, tea.Cmd, bool) {
+	switch key {
+	case "q":
+		return m, tea.Quit, true
+	case "tab":
+		next, cmd := m.nextView()
+
+		return next, cmd, true
+	}
+
+	next, ok := m.filterStart(key)
+
+	return next, nil, ok
+}
+
 // row is one line of the list with what the operations need of it.
 type row struct {
 	key   string
@@ -208,13 +238,13 @@ type row struct {
 func (m Model) rows() []row {
 	switch m.view {
 	case viewClones:
-		return m.cloneRows()
+		return m.filtered(m.cloneRows())
 	case viewRepos:
-		return m.repoRows()
+		return m.filtered(m.repoRows())
 	case viewNames:
 	}
 
-	return m.nameRows()
+	return m.filtered(m.nameRows())
 }
 
 func (m Model) cloneRows() []row {

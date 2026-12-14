@@ -172,6 +172,7 @@ A full-screen view of `handoff list --all` by name, by clone, and of the reposit
 
 - The `chelly handoff` commands of the screen run their scripts in one agent container, started before the first list after the image check and the `pre_run` commands of the handoff profile, and ended with the screen; `run` does not use it. When it fails to start, the reason is shown and each command starts its own
 - The repositories under the ghq roots are found when their view is first shown, not at the start
+- `/` filters the rows of every view to those with a cell containing the typed text, ignoring case, and the keys work on the rows shown; while typing, keys go into the filter, enter keeps it, and esc, then or later, clears it. Marks of repositories hidden by the filter stay
 
 - The list is read with `--json` from stdout only and reloaded after every operation and on `g`
 - In the clone's repository, without a terminal and with their output shown below the list: `f` fetch, `u` update, `s` send, `x` remove and `X` remove `--force` (both after confirmation); no other operation starts until one ends

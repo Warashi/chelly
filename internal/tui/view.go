@@ -44,7 +44,7 @@ func (m Model) View() tea.View {
 	case viewNames:
 	}
 
-	top := []string{title, ""}
+	top := []string{title, m.filterLine()}
 	rows := m.rows()
 	body, current := m.table(header, rows), m.cursor(rows)+1
 
@@ -87,6 +87,8 @@ func (m Model) table(header []string, rows []row) []string {
 	switch {
 	case m.entries == nil, m.view == viewRepos && m.repos == nil:
 		return []string{"loading"}
+	case len(rows) == 0 && m.filter != "":
+		return []string{"no rows match /" + m.filter}
 	case len(rows) == 0:
 		return []string{"no clones"}
 	}

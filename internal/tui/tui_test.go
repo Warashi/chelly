@@ -657,3 +657,58 @@ func TestFindsTheRepositoriesWhenTheirViewIsShown(t *testing.T) {
 		t.Errorf("screen = %q, want the repository created after the start", got)
 	}
 }
+
+//nolint:ireturn // the model as bubbletea returns it
+func typeText(model tea.Model, text string) tea.Model {
+	for _, char := range text {
+		model = settle(model.Update(press(char, string(char), 0)))
+	}
+
+	return model
+}
+
+func TestFiltersTheRowsAndOperatesOnTheShownOnes(t *testing.T) {
+	t.Parallel()
+
+	fix := newFixture(t, "alpha", "topic")
+	model := fix.start()
+
+	// The letters of take, update, and quit go into the filter.
+	model = typeText(model, "/TOPx")
+	model = settle(model.Update(press(tea.KeyBackspace, "", 0)))
+
+	got := screen(model)
+	if strings.Contains(got, "alpha") || !strings.Contains(got, "topic") || !strings.Contains(got, "/TOP_") {
+		t.Errorf("screen while typing = %q, want topic only and the filter", got)
+	}
+
+	model = settle(model.Update(press(tea.KeyEnter, "", 0)))
+	settle(model.Update(letter("u")))
+
+	if got := fix.calls(); !strings.Contains(got, "handoff update ") || !strings.HasSuffix(got, " topic\n") ||
+		strings.Count(got, "\n") != 1 {
+		t.Errorf("calls = %q, want only the update of topic", got)
+	}
+}
+
+func TestEscapeClearsTheFilter(t *testing.T) {
+	t.Parallel()
+
+	fix := newFixture(t, "alpha", "topic")
+
+	for _, typing := range []bool{true, false} {
+		model := typeText(fix.start(), "/año ")
+		if got := screen(model); !strings.Contains(got, "no rows match /año ") {
+			t.Errorf("screen = %q, want no rows for the filter", got)
+		}
+
+		if !typing {
+			model = settle(model.Update(press(tea.KeyEnter, "", 0)))
+		}
+
+		model = settle(model.Update(press(tea.KeyEscape, "", 0)))
+		if got := screen(model); !strings.Contains(got, "alpha") || strings.Contains(got, "/año") {
+			t.Errorf("typing = %v: screen after esc = %q, want every row and no filter", typing, got)
+		}
+	}
+}

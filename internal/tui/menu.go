@@ -69,7 +69,7 @@ func (m Model) menuKey(key string) (Model, tea.Cmd) {
 		}
 	}
 
-	if key == "esc" || key == "q" {
+	if key == keyEscape || key == "q" {
 		m.menu = nil
 	}
 
