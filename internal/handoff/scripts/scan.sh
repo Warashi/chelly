@@ -6,10 +6,15 @@ parent=$1 dir=$2
 case "$dir" in "$parent" | "$parent"/?*) ;; *) exit 90 ;; esac
 case "$dir" in *..*) exit 90 ;; esac
 [ -d "$dir" ] || exit 0
-find "$dir" -mindepth 1 -type d -exec test -e '{}/.git' ';' -print -prune |
-  while IFS= read -r clone; do
-    head=$(git -C "$clone" rev-parse --verify --quiet 'HEAD^{commit}') || head=
-    branch=$(git -C "$clone" symbolic-ref --quiet --short HEAD) || branch=
-    dirty=$(git -C "$clone" -c core.fsmonitor=false status --porcelain=v1 --untracked-files=all 2>/dev/null | wc -l)
-    printf '%s\t%s\t%s\t%s\n' "$clone" "$head" "$branch" "$dirty"
-  done
+# Clones are inspected in parallel, each printing its line with one printf,
+# which a pipe keeps whole.
+inspect() {
+  clone=$1
+  head=$(git -C "$clone" rev-parse --verify --quiet 'HEAD^{commit}') || head=
+  branch=$(git -C "$clone" symbolic-ref --quiet --short HEAD) || branch=
+  dirty=$(git -C "$clone" -c core.fsmonitor=false status --porcelain=v1 --untracked-files=all 2>/dev/null | wc -l)
+  printf '%s\t%s\t%s\t%s\n' "$clone" "$head" "$branch" "$dirty"
+}
+export -f inspect
+find "$dir" -mindepth 1 -type d -exec test -e '{}/.git' ';' -print0 -prune |
+  xargs -0 -r -n 1 -P "$(nproc 2>/dev/null || echo 4)" bash -c 'inspect "$1"' bash
