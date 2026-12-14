@@ -69,8 +69,8 @@ const (
 )
 
 const (
-	help     = "f fetch  l log  t take  u update  s send  x remove  r run  / filter  tab next view  q quit"
-	repoHelp = "space mark  c create  p pull requests  / filter  tab next view  q quit"
+	help     = "f fetch  l log  t take  u update  s send  x rm  r run  /filter  tab view  q quit"
+	repoHelp = "space mark  c create  p pull requests  /filter  tab view  q quit"
 )
 
 func handoffOp(verb string, operation func(row) script) func(Model, row) (Model, tea.Cmd) {
