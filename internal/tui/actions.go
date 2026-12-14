@@ -32,7 +32,6 @@ var listKeys = map[string]func(Model) Model{
 	"down": func(m Model) Model { return m.move(1) },
 	"k":    func(m Model) Model { return m.move(-1) },
 	"up":   func(m Model) Model { return m.move(-1) },
-	"tab":  Model.switchView,
 }
 
 // rowKeys work on the clones of the selected row. Whether an operation

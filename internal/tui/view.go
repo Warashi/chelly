@@ -85,7 +85,7 @@ func (m Model) View() tea.View {
 
 func (m Model) table(header []string, rows []row) []string {
 	switch {
-	case m.entries == nil:
+	case m.entries == nil, m.view == viewRepos && m.repos == nil:
 		return []string{"loading"}
 	case len(rows) == 0:
 		return []string{"no clones"}

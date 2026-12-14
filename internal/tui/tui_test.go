@@ -263,7 +263,7 @@ func TestListsNamesAndTheClonesOfEach(t *testing.T) {
 	}
 
 	model = settle(model.Update(letter("j")))
-	model, _ = model.Update(tab)
+	model = settle(model.Update(tab))
 
 	if got := screen(model); strings.Count(got, "topic") != 2 || !strings.Contains(got, "> example.com/o/repo   topic") {
 		t.Errorf("clones screen = %q, want both topic clones with the first one selected", got)
@@ -276,7 +276,7 @@ func TestOperatesOnEveryRepositoryOfANameOrOnOneClone(t *testing.T) {
 	fix := newFixture(t, "topic", "more")
 	model := settle(fix.start().Update(letter("u")))
 
-	model, _ = model.Update(tab)
+	model = settle(model.Update(tab))
 	model, _ = model.Update(letter("j"))
 	settle(model.Update(letter("s")))
 
@@ -360,7 +360,7 @@ func TestRunsANameAsASessionOrInOneClone(t *testing.T) {
 	}
 
 	model = settle(model.Update(letter("r")))
-	model, _ = model.Update(tab)
+	model = settle(model.Update(tab))
 	model, _ = model.Update(letter("r"))
 	model, _ = model.Update(press(tea.KeyEscape, "", 0))
 	model, _ = model.Update(letter("r"))
@@ -381,8 +381,8 @@ func TestListsTheRepositoriesWithTheirHandoffs(t *testing.T) {
 	fix := newFixture(t, "alpha", "topic")
 	fix.opts.Repo = fix.owners[1]
 	model := fix.start()
-	model, _ = model.Update(tab)
-	model, _ = model.Update(tab)
+	model = settle(model.Update(tab))
+	model = settle(model.Update(tab))
 
 	got := screen(model)
 	selected, other := "> "+"  "+fix.owners[1]+"  topic", fix.owners[0]+"   alpha topic"
@@ -397,7 +397,7 @@ func TestListsTheRepositoriesWithTheirHandoffs(t *testing.T) {
 		t.Errorf("calls = %q, want none: fetch does not apply to repositories", fix.calls())
 	}
 
-	model, _ = model.Update(tab)
+	model = settle(model.Update(tab))
 	if got := screen(model); !strings.Contains(got, "> alpha") {
 		t.Errorf("screen = %q, want the names again", got)
 	}
@@ -410,8 +410,8 @@ func TestCreatesANameInTheMarkedRepositories(t *testing.T) {
 		fix := newFixture(t, "topic")
 		fix.opts.Repo, fix.opts.Profiles, fix.input = fix.owners[0], []string{"web"}, "new\n\n"
 		model := fix.start()
-		model, _ = model.Update(tab)
-		model, _ = model.Update(tab)
+		model = settle(model.Update(tab))
+		model = settle(model.Update(tab))
 
 		for _, msg := range []tea.KeyPressMsg{press(tea.KeySpace, "space", 0), letter("k"), letter("k")} {
 			model, _ = model.Update(msg)
@@ -450,8 +450,8 @@ func TestCreatesAPullRequestCloneAndRunsIt(t *testing.T) {
 		`[{"number":7,"title":"レビュー対象","headRefName":"feat","isDraft":true,"author":{"login":"someone"}}]`, 0o600)
 
 	model := fix.start()
-	model, _ = model.Update(tab)
-	model, _ = model.Update(tab)
+	model = settle(model.Update(tab))
+	model = settle(model.Update(tab))
 	model = settle(model.Update(letter("p")))
 	//nolint:gosmopolitan // the title given above
 	if got := screen(model); !strings.Contains(got, "#7") || !strings.Contains(got, "レビュー対象") {
@@ -485,8 +485,8 @@ func TestKeepsThePickedRowAndHelpOnAShortScreen(t *testing.T) {
 	writeFile(t, filepath.Join(filepath.Dir(fix.opts.GH), "pulls.json"), "["+strings.Join(pulls, ",")+"]", 0o600)
 
 	model, _ := fix.start().Update(tea.WindowSizeMsg{Width: 80, Height: 10})
-	model, _ = model.Update(tab)
-	model, _ = model.Update(tab)
+	model = settle(model.Update(tab))
+	model = settle(model.Update(tab))
 	model = settle(model.Update(letter("p")))
 
 	for range 40 {
@@ -539,8 +539,8 @@ func TestDoesNotRunWhatFailedToBeCreated(t *testing.T) {
 	fix := newFixture(t, "topic")
 	fix.opts.Repo, fix.input = fix.owners[0], "failing\n\n"
 	model := fix.start()
-	model, _ = model.Update(tab)
-	model, _ = model.Update(tab)
+	model = settle(model.Update(tab))
+	model = settle(model.Update(tab))
 	model, _ = model.Update(letter("c"))
 	settle(model.Update(letter("r")))
 
@@ -634,5 +634,26 @@ func TestListsWithoutTheAgentWhenItFailsToStart(t *testing.T) {
 	got := screen(fix.start())
 	if !strings.Contains(got, "topic") || !strings.Contains(got, "image not found") {
 		t.Errorf("screen = %q, want the list and why the agent did not start", got)
+	}
+}
+
+func TestFindsTheRepositoriesWhenTheirViewIsShown(t *testing.T) {
+	t.Parallel()
+
+	fix := newFixture(t, "topic")
+	model := fix.start()
+
+	late := filepath.Join(fix.opts.GhqRoots[0], "late")
+
+	gitInit := exec.CommandContext(t.Context(), "git", "init", "-q", late) //nolint:gosec // test-owned
+	if out, err := gitInit.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+
+	model = settle(model.Update(tab))
+	model = settle(model.Update(tab))
+
+	if got := screen(model); !strings.Contains(got, late) {
+		t.Errorf("screen = %q, want the repository created after the start", got)
 	}
 }

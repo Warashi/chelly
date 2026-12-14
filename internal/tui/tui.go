@@ -76,14 +76,16 @@ type Model struct {
 	agentEnv []string
 	entries  []handoff.Entry
 	repos    []string
-	marked   []string
-	view     view
-	selected string
-	menu     *menu
-	picker   *picker
-	status   string
-	width    int
-	height   int
+	// reposAsked is set once the repositories are being found.
+	reposAsked bool
+	marked     []string
+	view       view
+	selected   string
+	menu       *menu
+	picker     *picker
+	status     string
+	width      int
+	height     int
 }
 
 // New returns the screen, loading the clones first.
@@ -93,14 +95,16 @@ func New(opts Options) Model {
 	}
 
 	return Model{
-		opts: opts, agentEnv: nil, entries: nil, repos: nil, marked: nil, view: viewNames, selected: "", menu: nil,
-		picker: nil, status: "", width: 0, height: 0,
+		opts: opts, agentEnv: nil, entries: nil, repos: nil, reposAsked: false, marked: nil, view: viewNames,
+		selected: "", menu: nil, picker: nil, status: "", width: 0, height: 0,
 	}
 }
 
-// Init loads the clones, after starting the agent, and the repositories.
+// Init loads the clones, after starting the agent. The repositories are
+// found when their view is first shown, so that the number of them does not
+// slow the start.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.agentCmd(), m.reposCmd())
+	return m.agentCmd()
 }
 
 // Update handles one message.
@@ -128,7 +132,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		return m, m.listCmd()
 	case reposMsg:
-		m.repos = msg.repos
+		m.repos = append([]string{}, msg.repos...)
 	case pullsMsg:
 		return m.pickPull(msg), nil
 	case tea.KeyPressMsg:
@@ -157,6 +161,10 @@ func (m Model) key(key string) (Model, tea.Cmd) {
 
 	if move, ok := listKeys[key]; ok {
 		return move(m), nil
+	}
+
+	if key == "tab" {
+		return m.nextView()
 	}
 
 	keys := rowKeys
@@ -308,6 +316,19 @@ func (m Model) move(delta int) Model {
 	}
 
 	return m
+}
+
+// nextView switches the view and finds the repositories the first time
+// their view is shown.
+func (m Model) nextView() (Model, tea.Cmd) {
+	m = m.switchView()
+	if m.view != viewRepos || m.reposAsked {
+		return m, nil
+	}
+
+	m.reposAsked = true
+
+	return m, m.reposCmd()
 }
 
 // switchView goes from names to clones, keeping the selection on the
