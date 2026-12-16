@@ -32,19 +32,37 @@ import (
 )
 
 const (
-	containerGhq   = "/home/user/ghq"
-	profileEnv     = "CHELLY_AGENT_PROFILE"
-	hookLogEnv     = "HOOK_LOG"
-	profileWeb     = "web"
-	nixMount       = "/nix:/nix:ro"
-	argHandoff     = "--handoff"
-	podmanIdleBody = `case "$1" in image) echo abc123;; ps) ;; *) exit 1;; esac`
+	containerGhq = "/home/user/ghq"
+	profileEnv   = "CHELLY_AGENT_PROFILE"
+	hookLogEnv   = "HOOK_LOG"
+	busyEnv      = "BUSY_CLONE"
+	profileWeb   = "web"
+	nixMount     = "/nix:/nix:ro"
+	argHandoff   = "--handoff"
+	notesPath    = "github.com/example/notes"
+	libPath      = "github.com/acme/lib"
+	notesWorkdir = "--workdir " + containerGhq + "/" + notesPath
+	notesName    = "notes / notes"
+	nameFix      = "fix"
+	falseValue   = "false"
+	// podmanAgentBody answers the image check and, with $BUSY_CLONE set, lists
+	// a container labeled with it; run starts the command after the image on
+	// the host, standing in for the agent container the clones are listed in.
+	podmanAgentBody = `case "$1" in
+image) echo abc123; exit 0;;
+ps) [ -z "$BUSY_CLONE" ] || echo abc; exit 0;;
+inspect) printf '["%s"]\n' "$BUSY_CLONE"; exit 0;;
+esac
+while [ "$1" != "chelly:latest" ]; do shift; done
+shift
+exec "$@"`
 )
 
 // recordingHook prints to stdout, which must not reach chelly's, and records
 // what a pre_run command sees in $HOOK_LOG.
-const recordingHook = `echo hook output; printf "%s|%s|%s|%s" ` +
-	`"$CHELLY_AGENT_PROFILE" "$CHELLY_SESSION_NAME" "$CHELLY_RUN_MOUNTS" "$(pwd -P)" >"$HOOK_LOG"`
+const recordingHook = `echo hook output; printf "%s|%s|%s|%s|%s|%s" ` +
+	`"$CHELLY_AGENT_PROFILE" "$CHELLY_SESSION_NAME" "$CHELLY_RUN_MOUNTS" "$CHELLY_RUN_CLONES" ` +
+	`"$CHELLY_HANDOFF_VOLUME" "$(pwd -P)" >"$HOOK_LOG"`
 
 var errExecCaptured = errors.New("exec captured")
 
@@ -54,11 +72,11 @@ type launch struct {
 	called  bool
 }
 
-// sessionFixture configures chelly with a handoff root, a notes clone the
-// configuration always mounts and that is the session directory, a web
-// workspace, and profiles: default, web with a hook that records what it sees
-// in $HOOK_LOG, and broken with a failing hook.
-func sessionFixture(t *testing.T, podmanBody string) (string, string) {
+// sessionFixture configures chelly not to mount the current directory, with
+// a handoff root standing in for the volume, a notes clone always mounted, a
+// web workspace, and profiles: default, web with a hook that records what it
+// sees in $HOOK_LOG, and broken with a failing hook. It returns the root.
+func sessionFixture(t *testing.T, podmanBody string) string {
 	t.Helper()
 
 	podman, _ := fakePodman(t, podmanBody)
@@ -68,14 +86,16 @@ func sessionFixture(t *testing.T, podmanBody string) (string, string) {
 		t.Fatal(err)
 	}
 
-	notes := makeClone(t, root, "github.com/example/notes/notes")
+	makeClone(t, root, notesPath+"/notes")
 	configHome := t.TempDir()
 	writeConfigFile(t, filepath.Join(configHome, "chelly"), `
 container_cmd = "`+podman+`"
-additional_mounts = ["`+nixMount+`", "`+notes+`:`+containerGhq+`/github.com/example/notes"]
+mount_cwd = false
+additional_mounts = ["`+nixMount+`"]
 handoff_root = "`+root+`"
+handoff_volume = "handoff"
 handoff_ghq_root = "`+containerGhq+`"
-handoff_session_directory = "`+notes+`"
+handoff_always = ["`+notesPath+`/notes"]
 
 [profiles.default]
 run_args = ["--network=default"]
@@ -98,10 +118,10 @@ additional_mounts = ["/web.json:/etc/managed.json:ro"]
 `)
 	t.Setenv("XDG_CONFIG_HOME", configHome)
 	t.Setenv(hookLogEnv, filepath.Join(configHome, "hook.log"))
-	// --handoff enters the session directory; t.Chdir restores the original one.
+	t.Setenv(busyEnv, "")
 	t.Chdir(t.TempDir())
 
-	return root, notes
+	return root
 }
 
 func makeClone(t *testing.T, root, path string) string {
@@ -155,21 +175,59 @@ func hookLog(t *testing.T) string {
 }
 
 func volumes(args []string) []string {
-	var mounts []string
+	return optionValues(args, "--volume")
+}
+
+func optionValues(args []string, option string) []string {
+	var values []string
 
 	for i, arg := range args {
-		if arg == "--volume" && i+1 < len(args) {
-			mounts = append(mounts, args[i+1])
+		if arg == option && i+1 < len(args) {
+			values = append(values, args[i+1])
 		}
 	}
 
-	return mounts
+	return values
+}
+
+// cloneMount is the --mount value of a clone of the handoff volume.
+func cloneMount(project, handoffID string) string {
+	return "type=volume,src=handoff,dst=" + containerGhq + "/" + project + ",subpath=" + project + "/" + handoffID
+}
+
+//nolint:paralleltest // sessionFixture sets the environment and the working directory
+func TestRun_WithoutAHandoffWorksInTheAlwaysMountedClone(t *testing.T) {
+	root := sessionFixture(t, podmanAgentBody)
+	makeClone(t, root, libPath+"/fix")
+	got := captureExec(t)
+
+	if err := runChelly(t); !errors.Is(err, errExecCaptured) {
+		t.Fatalf("run = %v, want the captured exec", err)
+	}
+
+	if mounts := optionValues(got.args, "--mount"); !slices.Equal(mounts, []string{cloneMount(notesPath, "notes")}) {
+		t.Errorf("--mount = %v, want only the notes clone", mounts)
+	}
+
+	if !slices.Equal(volumes(got.args), []string{nixMount}) {
+		t.Errorf("--volume = %v, want no current directory", volumes(got.args))
+	}
+
+	joined := strings.Join(got.args, " ")
+	if !strings.Contains(joined, notesWorkdir) || strings.Contains(joined, container.ClonesLabel) {
+		t.Errorf("args = %v, want the notes clone as workdir and no clone label", got.args)
+	}
+
+	if got.session != notesName {
+		t.Errorf("session = %q, want the notes clone", got.session)
+	}
 }
 
 //nolint:paralleltest // sessionFixture sets the environment and the working directory
 func TestRunHandoff_MountsTheClonesAfterTheConfigAndWorkspaceMounts(t *testing.T) {
-	root, notes := sessionFixture(t, podmanIdleBody)
-	lib := makeClone(t, root, "github.com/acme/lib/fix")
+	root := sessionFixture(t, podmanAgentBody)
+	lib := makeClone(t, root, libPath+"/fix")
+	makeClone(t, root, "github.com/example/notes/fix")
 	got := captureExec(t)
 
 	err := runChelly(t, argHandoff, "fix", "--profile", profileWeb, "--workspace", profileWeb, "--", "claude", "--resume")
@@ -177,23 +235,22 @@ func TestRunHandoff_MountsTheClonesAfterTheConfigAndWorkspaceMounts(t *testing.T
 		t.Fatalf("run = %v, want the captured exec", err)
 	}
 
-	want := []string{
-		notes + ":" + notes,
-		nixMount,
-		notes + ":" + containerGhq + "/github.com/example/notes",
-		"/web.json:/etc/managed.json:ro",
-		lib + ":" + containerGhq + "/github.com/acme/lib",
+	binds := []string{nixMount, "/web.json:/etc/managed.json:ro"}
+	if mounts := volumes(got.args); !slices.Equal(mounts, binds) {
+		t.Errorf("--volume = %v, want %v", mounts, binds)
 	}
-	if mounts := volumes(got.args); !slices.Equal(mounts, want) {
-		t.Errorf("mounts = %v, want %v", mounts, want)
+
+	wantMounts := []string{cloneMount(notesPath, "notes"), cloneMount(libPath, "fix")}
+	if mounts := optionValues(got.args, "--mount"); !slices.Equal(mounts, wantMounts) {
+		t.Errorf("--mount = %v, want %v", mounts, wantMounts)
 	}
 
 	if tail := got.args[len(got.args)-2:]; !slices.Equal(tail, []string{"claude", "--resume"}) {
 		t.Errorf("command = %v, want claude --resume", tail)
 	}
 
-	if !strings.Contains(strings.Join(got.args, " "), "--workdir "+notes) || network(got.args) != profileWeb {
-		t.Errorf("args = %v, want the session directory and the web network", got.args)
+	if !strings.Contains(strings.Join(got.args, " "), notesWorkdir) || network(got.args) != profileWeb {
+		t.Errorf("args = %v, want the notes clone as workdir and the web network", got.args)
 	}
 
 	label := container.ClonesLabel + `=["` + lib + `"]`
@@ -201,14 +258,21 @@ func TestRunHandoff_MountsTheClonesAfterTheConfigAndWorkspaceMounts(t *testing.T
 		t.Errorf("args = %v, want the label %s", got.args, label)
 	}
 
-	wantHook := profileWeb + "|fix|" + strings.Join(want[1:], ",") + "|" + notes
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantHook := strings.Join([]string{
+		profileWeb, nameFix, strings.Join(binds, ","), notesPath + "/notes," + libPath + "/fix", "handoff", cwd,
+	}, "|")
 	if log := hookLog(t); log != wantHook {
 		t.Errorf("hook saw %q, want %q", log, wantHook)
 	}
 }
 
 func TestRun_PassesFlagsAfterTheCommandToIt(t *testing.T) {
-	sessionFixture(t, podmanIdleBody)
+	sessionFixture(t, podmanAgentBody)
 	t.Setenv(profileEnv, profileWeb)
 	got := captureExec(t)
 
@@ -227,21 +291,14 @@ func TestRun_PassesFlagsAfterTheCommandToIt(t *testing.T) {
 
 //nolint:paralleltest // sessionFixture sets the environment and the working directory
 func TestRun_ProfileAndWorkspaceAreSelectedSeparately(t *testing.T) {
-	_, notes := sessionFixture(t, podmanIdleBody)
+	sessionFixture(t, podmanAgentBody)
 	got := captureExec(t)
-
-	cwd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	base := []string{cwd + ":" + cwd, nixMount, notes + ":" + containerGhq + "/github.com/example/notes"}
 
 	if err := runChelly(t, "--profile", profileWeb); !errors.Is(err, errExecCaptured) {
 		t.Fatalf("run = %v, want the captured exec", err)
 	}
 
-	if mounts := volumes(got.args); !slices.Equal(mounts, base) || network(got.args) != profileWeb {
+	if mounts := volumes(got.args); !slices.Equal(mounts, []string{nixMount}) || network(got.args) != profileWeb {
 		t.Errorf("--profile web: args = %v, want no added mounts and the web network", got.args)
 	}
 
@@ -249,7 +306,7 @@ func TestRun_ProfileAndWorkspaceAreSelectedSeparately(t *testing.T) {
 		t.Fatalf("run = %v, want the captured exec", err)
 	}
 
-	want := append(slices.Clone(base), "/web.json:/etc/managed.json:ro")
+	want := []string{nixMount, "/web.json:/etc/managed.json:ro"}
 	if mounts := volumes(got.args); !slices.Equal(mounts, want) || network(got.args) != config.DefaultProfile {
 		t.Errorf("--workspace web: args = %v, want the web mounts and the default network", got.args)
 	}
@@ -257,7 +314,7 @@ func TestRun_ProfileAndWorkspaceAreSelectedSeparately(t *testing.T) {
 
 //nolint:paralleltest // sessionFixture sets the environment and the working directory
 func TestRun_RefusesUnknownProfilesFailingHooksAndHandoffs(t *testing.T) {
-	sessionFixture(t, podmanIdleBody)
+	sessionFixture(t, podmanAgentBody)
 	got := captureExec(t)
 
 	if err := runChelly(t, "--profile", "nope"); !errors.Is(err, cmd.ErrUnknownProfile) {
@@ -294,46 +351,53 @@ func TestRun_RefusesUnknownProfilesFailingHooksAndHandoffs(t *testing.T) {
 }
 
 //nolint:paralleltest // sessionFixture sets the environment and the working directory
-func TestRunHandoff_DefaultBranchNamesStartASingleSession(t *testing.T) {
-	root, notes := sessionFixture(t, podmanIdleBody)
-	makeClone(t, root, "github.com/acme/lib/main")
+func TestRun_RefusesAMissingAlwaysMountedClone(t *testing.T) {
+	root := sessionFixture(t, podmanAgentBody)
+	got := captureExec(t)
+
+	if err := os.RemoveAll(filepath.Join(root, notesPath)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := runChelly(t); !errors.Is(err, session.ErrNoClone) || got.called {
+		t.Errorf("run = %v, started = %v, want %v", err, got.called, session.ErrNoClone)
+	}
+}
+
+//nolint:paralleltest // sessionFixture sets the environment and the working directory
+func TestRunHandoff_DefaultBranchNamesStartWithoutTheirClones(t *testing.T) {
+	root := sessionFixture(t, podmanAgentBody)
+	makeClone(t, root, libPath+"/main")
 	got := captureExec(t)
 
 	if err := runChelly(t, argHandoff, "main"); !errors.Is(err, errExecCaptured) {
 		t.Fatalf("run = %v, want the captured exec", err)
 	}
 
-	want := []string{notes + ":" + notes, nixMount, notes + ":" + containerGhq + "/github.com/example/notes"}
-	if mounts := volumes(got.args); !slices.Equal(mounts, want) {
-		t.Errorf("mounts = %v, want %v", mounts, want)
+	if mounts := optionValues(got.args, "--mount"); !slices.Equal(mounts, []string{cloneMount(notesPath, "notes")}) {
+		t.Errorf("--mount = %v, want only the notes clone", mounts)
 	}
 }
 
 //nolint:paralleltest // sessionFixture sets the environment and the working directory
-func TestRun_InACloneDoesNotStartWhenRunningContainersAreUnknown(t *testing.T) {
-	root, _ := sessionFixture(t, `case "$1" in image) echo abc123;; *) exit 125;; esac`)
-	app := makeClone(t, root, "github.com/example/app/fix")
+func TestRunHandoff_DoesNotStartWhenRunningContainersAreUnknown(t *testing.T) {
+	root := sessionFixture(t, strings.Replace(podmanAgentBody, `ps) [ -z "$BUSY_CLONE" ] || echo abc; exit 0;;`,
+		"ps) exit 125;;", 1))
+	makeClone(t, root, libPath+"/fix")
 	got := captureExec(t)
 
-	t.Chdir(app)
-
-	if err := runChelly(t); err == nil || got.called {
+	if err := runChelly(t, argHandoff, "fix"); err == nil || got.called {
 		t.Errorf("run = %v, started = %v, want a refusal", err, got.called)
 	}
 }
 
 func TestRunHandoff_RefusesClonesAnotherContainerWritesTo(t *testing.T) {
-	root, notes := sessionFixture(t, `case "$1" in
-image) echo abc123 ;;
-ps) echo abc ;;
-inspect) printf '["%s"]\n' "$BUSY_CLONE" ;;
-*) exit 1 ;;
-esac`)
-	lib := makeClone(t, root, "github.com/acme/lib/fix")
+	root := sessionFixture(t, podmanAgentBody)
+	lib := makeClone(t, root, libPath+"/fix")
 	app := makeClone(t, root, "github.com/example/app/fix")
 	got := captureExec(t)
 
-	t.Setenv("BUSY_CLONE", app)
+	t.Setenv(busyEnv, app)
 	cmd.SetBusyWait(t, 0)
 
 	err := runChelly(t, argHandoff, "fix", "--profile", profileWeb)
@@ -345,29 +409,36 @@ esac`)
 		t.Errorf("the pre_run hook ran before the refusal: %v", err)
 	}
 
-	message := err.Error()
-	if !strings.HasSuffix(message, ": "+app) || strings.Contains(message, lib) || strings.Contains(message, notes) {
+	if message := err.Error(); !strings.HasSuffix(message, ": "+app) || strings.Contains(message, lib) {
 		t.Errorf("error = %q, want only %s", err, app)
 	}
 }
 
 func TestRun_NamesTheSession(t *testing.T) { //nolint:paralleltest // sets env and cwd
-	root, _ := sessionFixture(t, podmanIdleBody)
-	lib := makeClone(t, root, "github.com/acme/lib/main")
-	makeClone(t, root, "github.com/acme/lib/fix")
+	root := sessionFixture(t, podmanAgentBody)
+	makeClone(t, root, libPath+"/main")
+	makeClone(t, root, libPath+"/fix")
 	got := captureExec(t)
 
+	repo := filepath.Join(t.TempDir(), "app")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Chdir(repo)
+
 	for _, run := range []struct {
-		dir  string
-		args []string
-		want string
+		mountCwd string
+		args     []string
+		want     string
 	}{
-		{dir: lib, args: []string{argHandoff, "fix"}, want: "fix"},
-		{dir: lib, args: []string{argHandoff, "main"}, want: "notes / notes"},
-		{dir: lib, args: nil, want: "lib / main"},
-		{dir: lib, args: []string{"--session-name", "review"}, want: "review"},
+		{mountCwd: falseValue, args: []string{argHandoff, "fix"}, want: "fix"},
+		{mountCwd: falseValue, args: []string{argHandoff, "main"}, want: notesName},
+		{mountCwd: falseValue, args: nil, want: notesName},
+		{mountCwd: "true", args: nil, want: "app"},
+		{mountCwd: falseValue, args: []string{"--session-name", "review"}, want: "review"},
 	} {
-		t.Chdir(run.dir)
+		t.Setenv("CHELLY_MOUNT_CWD", run.mountCwd)
 
 		if err := runChelly(t, run.args...); !errors.Is(err, errExecCaptured) {
 			t.Fatalf("run %v = %v, want the captured exec", run.args, err)
@@ -401,12 +472,13 @@ func complete(t *testing.T, args ...string) []string {
 
 //nolint:paralleltest // sessionFixture sets the environment and the working directory
 func TestRun_CompletesHandoffProfileAndWorkspaceNames(t *testing.T) {
-	root, _ := sessionFixture(t, podmanIdleBody)
-	makeClone(t, root, "github.com/acme/lib/fix")
+	root := sessionFixture(t, podmanAgentBody)
+	makeClone(t, root, libPath+"/fix")
 	makeClone(t, root, "github.com/example/app/fix")
+	makeClone(t, root, notesPath+"/only-notes")
 
-	want := []string{"fix\tgithub.com/acme/lib, github.com/example/app", ":4"}
-	if got := complete(t, argHandoff, "f"); !slices.Equal(got, want) {
+	want := []string{"fix\t" + libPath + ", github.com/example/app", ":4"}
+	if got := complete(t, argHandoff, ""); !slices.Equal(got, want) {
 		t.Errorf("handoff completion = %q, want %q", got, want)
 	}
 

@@ -27,82 +27,164 @@ import (
 
 	"github.com/Warashi/chelly/internal/config"
 	"github.com/Warashi/chelly/internal/container"
+	"github.com/Warashi/chelly/internal/handoff"
 	"github.com/Warashi/chelly/internal/session"
 	"github.com/spf13/cobra"
 )
 
-// startSession returns the additional mounts with those of --handoff after
-// them and the clones the run writes to, and sets the session name.
-func startSession(
-	ctx context.Context, cfg *config.Config, opts runOptions, currentDir string, stderr io.Writer,
-) ([]string, []string, error) {
-	mounts, targets, err := handoffSession(ctx, *cfg, opts, currentDir, stderr)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	if err := nameSession(cfg, opts, len(mounts) > 0, currentDir); err != nil {
-		return nil, nil, err
-	}
-
-	return append(slices.Clone(cfg.AdditionalMounts), mounts...), targets, nil
+// sessionMounts is what the handoff clones add to a run.
+type sessionMounts struct {
+	// args are the runtime arguments that mount the clones.
+	args []string
+	// clones are the mounted clones, the always mounted ones first.
+	clones []session.Clone
+	// targets are the clones the run writes to.
+	targets []string
 }
 
-// handoffSession returns the mounts of the handoff name and the clones this
-// run writes to, the collected clones and the clone around the working
-// directory, once no other container writes to them.
+// startSession returns the mounts of the handoff clones of the run, once no
+// other container writes to the clones it writes to, sets the workdir when
+// none is configured, and sets the session name.
+func startSession(
+	ctx context.Context, cfg *config.Config, opts runOptions, currentDir string, stderr io.Writer,
+) (sessionMounts, error) {
+	mounts, collected, err := handoffSession(ctx, *cfg, opts, stderr)
+	if err != nil {
+		return mounts, err
+	}
+
+	if cfg.Workdir == "" {
+		if len(mounts.clones) == 0 {
+			return mounts, ErrNoWorkdir
+		}
+
+		cfg.Workdir = cfg.HandoffGhqRoot + "/" + mounts.clones[0].Project
+	}
+
+	if err := nameSession(cfg, opts, mounts, collected, currentDir); err != nil {
+		return mounts, err
+	}
+
+	return mounts, nil
+}
+
+// handoffSession returns the mounts of the always mounted clones and of the
+// clones of --handoff, and whether it collected any of the latter.
 func handoffSession(
-	ctx context.Context, cfg config.Config, opts runOptions, currentDir string, stderr io.Writer,
-) ([]string, []string, error) {
-	handoffRoot := session.New(cfg.HandoffRoot, cfg.HandoffGhqRoot, cfg.AdditionalMounts)
-	name, collect := opts.handoff, opts.handoffSet
+	ctx context.Context, cfg config.Config, opts runOptions, stderr io.Writer,
+) (sessionMounts, bool, error) {
+	mounts := sessionMounts{args: nil, clones: nil, targets: nil}
 
-	if session.IsDefaultBranch(name) {
-		_, _ = fmt.Fprintf(stderr, "chelly: '%s' is a default branch name; starting a single session\n", name)
-
-		collect = false
+	name, collect, err := handoffName(opts, stderr)
+	if err != nil {
+		return mounts, false, err
 	}
 
-	var plan session.Plan
-
-	if collect {
-		var err error
-		if plan, err = handoffRoot.Collect(name); err != nil {
-			return nil, nil, fmt.Errorf("collecting handoff clones: %w", err)
-		}
-
-		for _, clone := range plan.Skipped {
-			_, _ = fmt.Fprintf(stderr, "chelly: %s is not mounted; its project is always mounted from its own clone\n", clone)
-		}
+	if !collect && len(cfg.HandoffAlways) == 0 {
+		return mounts, false, nil
 	}
 
-	targets := plan.Targets
-	if clone, ok := handoffRoot.Target(currentDir); ok && !slices.Contains(targets, clone) {
-		targets = append(targets, clone)
+	handoffRoot, err := listClones(ctx, cfg, stderr)
+	if err != nil {
+		return mounts, false, err
+	}
+
+	plan, err := handoffRoot.Plan(cfg.HandoffAlways, name, collect)
+	if err != nil {
+		return mounts, false, fmt.Errorf("collecting handoff clones: %w", err)
+	}
+
+	for _, clone := range plan.Skipped {
+		_, _ = fmt.Fprintf(stderr, "chelly: %s is not mounted; its project is always mounted from another clone\n",
+			clone.Subpath())
+	}
+
+	if mounts.args, err = cloneMountArgs(cfg, plan.Clones); err != nil {
+		return mounts, false, err
 	}
 
 	inUse := func(ctx context.Context) ([]string, error) {
 		return container.ClonesInUse(ctx, cfg.ContainerCmd)
 	}
 
-	if err := session.WaitUntilFree(ctx, inUse, targets, busyWait, busyInterval); err != nil {
-		return nil, nil, fmt.Errorf("starting the session: %w", err)
+	if err := session.WaitUntilFree(ctx, inUse, plan.Targets, busyWait, busyInterval); err != nil {
+		return mounts, false, fmt.Errorf("starting the session: %w", err)
 	}
 
-	return plan.Mounts, targets, nil
+	mounts.clones, mounts.targets = plan.Clones, plan.Targets
+
+	return mounts, plan.Collected, nil
+}
+
+// handoffName returns the name of --handoff and whether to collect its
+// clones: not for a default branch name, which every repository has.
+func handoffName(opts runOptions, stderr io.Writer) (string, bool, error) {
+	name, collect := opts.handoff, opts.handoffSet
+
+	if session.IsDefaultBranch(name) {
+		_, _ = fmt.Fprintf(stderr, "chelly: '%s' is a default branch name; starting without its clones\n", name)
+
+		return name, false, nil
+	}
+
+	if collect {
+		if _, err := handoff.ID(name); err != nil {
+			return name, false, fmt.Errorf("resolving handoff name: %w", err)
+		}
+	}
+
+	return name, collect, nil
+}
+
+// cloneMountArgs returns the runtime arguments that mount each clone of the
+// handoff volume at its ghq path.
+func cloneMountArgs(cfg config.Config, clones []session.Clone) ([]string, error) {
+	volumeMounts := make([]container.VolumeMount, 0, len(clones))
+	for _, clone := range clones {
+		volumeMounts = append(volumeMounts, container.VolumeMount{
+			Volume: cfg.HandoffVolume, Subpath: clone.Subpath(), Target: cfg.HandoffGhqRoot + "/" + clone.Project,
+		})
+	}
+
+	args, err := container.VolumeMountArgs(cfg.ContainerCmd, volumeMounts)
+	if err != nil {
+		return nil, fmt.Errorf("mounting handoff clones: %w", err)
+	}
+
+	return args, nil
+}
+
+// listClones returns the handoff root with the clones the agent finds in it.
+func listClones(ctx context.Context, cfg config.Config, stderr io.Writer) (session.Root, error) {
+	agent, err := newContainerAgent(ctx, cfg, stderr)
+	if err != nil {
+		return session.Root{}, err
+	}
+
+	handoffs := &handoff.Handoffs{Root: cfg.HandoffRoot, Dir: "", Agent: agent, Out: io.Discard, Err: stderr}
+
+	clones, err := handoffs.Clones(ctx)
+	if err != nil {
+		return session.Root{}, fmt.Errorf("listing handoff clones: %w", err)
+	}
+
+	return session.New(cfg.HandoffRoot, clones), nil
 }
 
 // nameSession sets the session name for the container: --session-name, the
-// collected handoff, or the place the run starts in.
-func nameSession(cfg *config.Config, opts runOptions, collected bool, currentDir string) error {
+// collected handoff, the first clone when the current directory is not
+// mounted, or else the place the run starts in.
+func nameSession(cfg *config.Config, opts runOptions, mounts sessionMounts, collected bool, currentDir string) error {
 	name := opts.session
 
 	switch {
 	case opts.sessionSet:
 	case collected:
 		name = opts.handoff
+	case !cfg.MountCwd && len(mounts.clones) > 0:
+		name = mounts.clones[0].Name()
 	default:
-		name = session.New(cfg.HandoffRoot, cfg.HandoffGhqRoot, cfg.AdditionalMounts).Name(currentDir)
+		name = session.Name(currentDir)
 	}
 
 	if name == "" {
@@ -120,16 +202,29 @@ func nameSession(cfg *config.Config, opts runOptions, collected bool, currentDir
 	return nil
 }
 
-func completeHandoff(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+// subpaths returns where the clones live in the handoff volume.
+func subpaths(clones []session.Clone) []string {
+	paths := make([]string, 0, len(clones))
+	for _, clone := range clones {
+		paths = append(paths, clone.Subpath())
+	}
+
+	return paths
+}
+
+func completeHandoff(cobraCmd *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	cfg, err := config.LoadConfig()
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 
-	handoffRoot := session.New(cfg.HandoffRoot, cfg.HandoffGhqRoot, cfg.AdditionalMounts)
+	handoffRoot, err := listClones(cobraCmd.Context(), cfg, io.Discard)
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
 
 	var names []string
-	for _, candidate := range handoffRoot.Candidates(toComplete) {
+	for _, candidate := range handoffRoot.Candidates(toComplete, cfg.HandoffAlways) {
 		names = append(names, candidate.Name+"\t"+strings.Join(candidate.Projects, ", "))
 	}
 

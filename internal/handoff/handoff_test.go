@@ -26,6 +26,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -953,5 +954,45 @@ func TestListReadsTheOwnerWithAFixedNumberOfGitCommands(t *testing.T) {
 			t.Errorf("all = %v: git commands in the owner = %d for one handoff, %d for three; want the same",
 				all, one, three)
 		}
+	}
+}
+
+func TestClonesListsTheClonesBelowTheRootWithoutTheirInsides(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	outside := t.TempDir()
+
+	for _, dir := range []string{
+		"example.com/o/repo/a/.git", "example.com/o/repo/a/sub/.git", "example.com/o/repo/b c/.git",
+		"example.com/o/other/x/.git", "example.com/o/empty",
+	} {
+		if err := os.MkdirAll(filepath.Join(testEnv.root, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := os.MkdirAll(filepath.Join(outside, "y", ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink(outside, filepath.Join(testEnv.root, "example.com", "link")); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := testEnv.handoffs().Clones(t.Context())
+	if err != nil {
+		t.Fatalf("Clones: %v", err)
+	}
+
+	slices.Sort(got)
+
+	want := []string{
+		filepath.Join(testEnv.root, "example.com/o/other/x"),
+		filepath.Join(testEnv.root, "example.com/o/repo/a"),
+		filepath.Join(testEnv.root, "example.com/o/repo/b c"),
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("Clones = %q, want %q", got, want)
 	}
 }

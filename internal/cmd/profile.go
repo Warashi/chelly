@@ -33,10 +33,13 @@ import (
 )
 
 const (
-	// hookProfileEnv and hookMountsEnv tell pre_run commands the selected
-	// profile and the additional mounts of the run.
+	// hookProfileEnv, hookMountsEnv, hookClonesEnv, and hookVolumeEnv tell
+	// pre_run commands the selected profile, the bind mounts of the run, the
+	// clones it mounts as subpaths of the handoff volume, and that volume.
 	hookProfileEnv = "CHELLY_AGENT_PROFILE"
 	hookMountsEnv  = "CHELLY_RUN_MOUNTS"
+	hookClonesEnv  = "CHELLY_RUN_CLONES"
+	hookVolumeEnv  = "CHELLY_HANDOFF_VOLUME"
 )
 
 // ErrUnknownProfile is returned when --profile names a profile the configuration lacks.
@@ -60,11 +63,24 @@ func profileOf(cfg config.Config, name string, required bool) (config.Profile, e
 	return profile, nil
 }
 
+// hookMounts is what the pre_run commands learn about the mounts of a run.
+type hookMounts struct {
+	binds  []string
+	clones []string
+	volume string
+}
+
 // runHooks runs each pre_run command in dir with the profile name and the
 // mounts in its environment. Their output goes to stderr, because stdout
 // belongs to the container.
-func runHooks(ctx context.Context, hooks [][]string, dir, profile string, mounts []string, stderr io.Writer) error {
-	env := append(os.Environ(), hookProfileEnv+"="+profile, hookMountsEnv+"="+strings.Join(mounts, ","))
+func runHooks(ctx context.Context, hooks [][]string, dir, profile string, mounts hookMounts, stderr io.Writer) error {
+	env := append(
+		os.Environ(),
+		hookProfileEnv+"="+profile,
+		hookMountsEnv+"="+strings.Join(mounts.binds, ","),
+		hookClonesEnv+"="+strings.Join(mounts.clones, ","),
+		hookVolumeEnv+"="+mounts.volume,
+	)
 
 	for _, hook := range hooks {
 		if len(hook) == 0 {

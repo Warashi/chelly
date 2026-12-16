@@ -81,11 +81,6 @@ func (h *Handoffs) printf(format string, args ...any) error {
 }
 
 func (h *Handoffs) open(ctx context.Context) (repo, error) {
-	info, err := os.Stat(h.Root)
-	if err != nil || !info.IsDir() {
-		return repo{}, fmt.Errorf("%w: handoff root %s is not a directory", ErrHandoff, h.Root)
-	}
-
 	return openRepo(ctx, h.Dir)
 }
 

@@ -687,13 +687,14 @@ var ownerOnlyEnv = []string{
 }
 
 // containerAgent runs handoff scripts in the chelly container with the
-// handoff root as the current directory, the same way chelly run would
-// from there, but as a child process with stdin and stdout connected to the
-// caller's pipes and never a terminal.
+// handoff volume mounted at the handoff root and as the working directory,
+// the way chelly run would start a container, but as a child process with
+// stdin and stdout connected to the caller's pipes and never a terminal.
 type containerAgent struct {
 	cfg       config.Config
 	extraArgs []string
 	envFiles  []string
+	mountArgs []string
 	// shared names a running container that scripts run in with exec, set
 	// up by whoever started it; empty starts a container for each script.
 	shared string
@@ -702,12 +703,24 @@ type containerAgent struct {
 
 func newContainerAgent(ctx context.Context, cfg config.Config, stderr io.Writer) (containerAgent, error) {
 	if shared := os.Getenv(sharedAgentEnv); shared != "" {
-		return containerAgent{cfg: cfg, extraArgs: nil, envFiles: nil, shared: shared, stderr: stderr}, nil
+		return containerAgent{cfg: cfg, extraArgs: nil, envFiles: nil, mountArgs: nil, shared: shared, stderr: stderr}, nil
 	}
 
 	extraArgs, err := validateRunConfig(cfg)
 	if err != nil {
 		return containerAgent{}, err
+	}
+
+	mountArgs, err := container.VolumeMountArgs(cfg.ContainerCmd, []container.VolumeMount{
+		{Volume: cfg.HandoffVolume, Subpath: "", Target: cfg.HandoffRoot},
+	})
+	if err != nil {
+		return containerAgent{}, fmt.Errorf("mounting the handoff volume: %w", err)
+	}
+
+	currentDir, err := os.Getwd()
+	if err != nil {
+		return containerAgent{}, fmt.Errorf("getting working directory: %w", err)
 	}
 
 	profile, err := profileOf(cfg, config.HandoffProfile, false)
@@ -719,12 +732,12 @@ func newContainerAgent(ctx context.Context, cfg config.Config, stderr io.Writer)
 		return containerAgent{}, fmt.Errorf("checking image: %w", err)
 	}
 
-	err = runHooks(ctx, profile.PreRun, cfg.HandoffRoot, config.HandoffProfile, cfg.AdditionalMounts, stderr)
-	if err != nil {
+	hookEnv := hookMounts{binds: cfg.AdditionalMounts, clones: nil, volume: cfg.HandoffVolume}
+	if err := runHooks(ctx, profile.PreRun, currentDir, config.HandoffProfile, hookEnv, stderr); err != nil {
 		return containerAgent{}, err
 	}
 
-	envFiles, skipped, err := config.ResolveEnvFiles(cfg.EnvFiles, cfg.HandoffRoot)
+	envFiles, skipped, err := config.ResolveEnvFiles(cfg.EnvFiles, currentDir)
 	if err != nil {
 		return containerAgent{}, fmt.Errorf("resolving env_files: %w", err)
 	}
@@ -734,7 +747,8 @@ func newContainerAgent(ctx context.Context, cfg config.Config, stderr io.Writer)
 	}
 
 	return containerAgent{
-		cfg: cfg, extraArgs: append(extraArgs, profile.RunArgs...), envFiles: envFiles, shared: "", stderr: stderr,
+		cfg: cfg, extraArgs: append(extraArgs, profile.RunArgs...), envFiles: envFiles, mountArgs: mountArgs,
+		shared: "", stderr: stderr,
 	}, nil
 }
 
@@ -751,7 +765,6 @@ func (a containerAgent) Run(
 	}
 
 	cmd := exec.CommandContext(ctx, a.cfg.ContainerCmd, runArgs...) //nolint:gosec // configured runtime
-	cmd.Dir = root
 	cmd.Env = withoutOwnerOnly(os.Environ(), func(entry string) string {
 		name, _, _ := strings.Cut(entry, "=")
 
@@ -768,20 +781,19 @@ func (a containerAgent) Run(
 	return nil
 }
 
-// runArgs starts a container with the handoff root as the current directory.
+// runArgs starts a container with the handoff root as the current
+// directory; nothing of the host's current directory is mounted.
 func (a containerAgent) runArgs(userArgs []string) []string {
-	root := a.cfg.HandoffRoot
-
 	return container.RunArgs(container.RunConfig{
 		ContainerCmd:     a.cfg.ContainerCmd,
-		Workdir:          root,
+		Workdir:          a.cfg.HandoffRoot,
 		Init:             a.cfg.Init,
 		AdditionalMounts: a.cfg.AdditionalMounts,
-		MountArgs:        nil,
+		MountArgs:        a.mountArgs,
 		InheritEnv:       withoutOwnerOnly(a.cfg.InheritEnv, func(name string) string { return name }),
 		EnvFiles:         a.envFiles,
 		ExtraArgs:        a.extraArgs,
-	}, root, false, userArgs)
+	}, "", false, userArgs)
 }
 
 func withoutOwnerOnly(entries []string, name func(string) string) []string {

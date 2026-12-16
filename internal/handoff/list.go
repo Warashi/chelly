@@ -22,7 +22,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -141,11 +140,6 @@ func listedIDs(recs map[string]record, clones []cloneStatus, dir string) ([]stri
 }
 
 func (h *Handoffs) listAll(ctx context.Context) ([]Entry, error) {
-	info, err := os.Stat(h.Root)
-	if err != nil || !info.IsDir() {
-		return nil, fmt.Errorf("%w: handoff root %s is not a directory", ErrHandoff, h.Root)
-	}
-
 	clones, err := h.scan(ctx, h.Root)
 	if err != nil {
 		return nil, err
@@ -211,6 +205,30 @@ func describeProject(ctx context.Context, roots []string, proj string, clones []
 	}
 
 	return entries
+}
+
+// Clones returns the path of every clone below the root in one agent run,
+// without inspecting them, for a run to tell which clones it can mount.
+func (h *Handoffs) Clones(ctx context.Context) ([]string, error) {
+	script, err := composeScript("clones")
+	if err != nil {
+		return nil, err
+	}
+
+	var out bytes.Buffer
+	if err := h.Agent.Run(ctx, script, []string{h.Root}, nil, &out); err != nil {
+		return nil, fmt.Errorf("agent listing the clones of %s: %w", h.Root, err)
+	}
+
+	var clones []string
+
+	for clone := range strings.SplitSeq(out.String(), "\x00") {
+		if clone != "" {
+			clones = append(clones, clone)
+		}
+	}
+
+	return clones, nil
 }
 
 func (h *Handoffs) scan(ctx context.Context, dir string) ([]cloneStatus, error) {

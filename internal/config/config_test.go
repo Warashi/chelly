@@ -75,7 +75,8 @@ func TestFormatConfig_RoundTrip(t *testing.T) {
 		},
 		HandoffRoot:    testHandoffRoot,
 		HandoffGhqRoot: "",
-		HandoffSession: "",
+		HandoffVolume:  "",
+		HandoffAlways:  nil,
 		Profiles:       nil,
 		Workspaces:     nil,
 	}
@@ -132,7 +133,8 @@ func TestGetConfigValue(t *testing.T) {
 		},
 		HandoffRoot:    testHandoffRoot,
 		HandoffGhqRoot: "",
-		HandoffSession: "",
+		HandoffVolume:  "",
+		HandoffAlways:  nil,
 		Profiles: map[string]config.Profile{
 			"web":     {RunArgs: nil, PreRun: nil},
 			"default": {RunArgs: nil, PreRun: nil},
@@ -154,7 +156,8 @@ func TestGetConfigValue(t *testing.T) {
 		{keyRuntimeOptionsRun, testExtraArg + "," + testExtraArg2},
 		{"handoff_root", testHandoffRoot},
 		{"handoff_ghq_root", ""},
-		{"handoff_session_directory", ""},
+		{"handoff_volume", ""},
+		{"handoff_always", ""},
 		{"profiles", "default,web"},
 		{"workspaces", "notes"},
 	}
@@ -190,7 +193,8 @@ func TestGetConfigValue_RuntimeOptionsUnsetReturnsEmpty(t *testing.T) {
 		RuntimeOptions:   nil,
 		HandoffRoot:      "",
 		HandoffGhqRoot:   "",
-		HandoffSession:   "",
+		HandoffVolume:    "",
+		HandoffAlways:    nil,
 		Profiles:         nil,
 		Workspaces:       nil,
 	}, keyRuntimeOptionsBuild)
@@ -218,7 +222,8 @@ func TestGetConfigValue_RuntimeOptionsInvalidSubcommand(t *testing.T) {
 		RuntimeOptions:   nil,
 		HandoffRoot:      "",
 		HandoffGhqRoot:   "",
-		HandoffSession:   "",
+		HandoffVolume:    "",
+		HandoffAlways:    nil,
 		Profiles:         nil,
 		Workspaces:       nil,
 	}, "runtime_options.podman.exec")
@@ -250,7 +255,8 @@ func TestGetConfigValue_UnknownKey(t *testing.T) {
 				RuntimeOptions:   nil,
 				HandoffRoot:      "",
 				HandoffGhqRoot:   "",
-				HandoffSession:   "",
+				HandoffVolume:    "",
+				HandoffAlways:    nil,
 				Profiles:         nil,
 				Workspaces:       nil,
 			}, key)
@@ -741,21 +747,7 @@ init = true
 	}
 }
 
-func TestLoadConfigFrom_HandoffRootDefaultsToXDGDataHome(t *testing.T) {
-	data := t.TempDir()
-	t.Setenv("XDG_DATA_HOME", data)
-
-	cfg, err := config.LoadConfigFrom(t.TempDir())
-	if err != nil {
-		t.Fatalf("LoadConfigFrom: %v", err)
-	}
-
-	if want := filepath.Join(data, "chelly", "handoff"); cfg.HandoffRoot != want {
-		t.Errorf("HandoffRoot: got %q, want %q", cfg.HandoffRoot, want)
-	}
-}
-
-func TestLoadConfigFrom_HandoffSessionSettings(t *testing.T) {
+func TestLoadConfigFrom_HandoffSettings(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 
@@ -764,21 +756,26 @@ func TestLoadConfigFrom_HandoffSessionSettings(t *testing.T) {
 		t.Fatalf("LoadConfigFrom: %v", err)
 	}
 
-	if want := filepath.Join(home, "ghq"); cfg.HandoffGhqRoot != want || cfg.HandoffSession != "" {
-		t.Errorf("defaults: got %q, %q, want %q and no session directory", cfg.HandoffGhqRoot, cfg.HandoffSession, want)
+	if cfg.HandoffRoot != config.DefaultHandoffRoot || cfg.HandoffVolume != config.DefaultHandoffVolume ||
+		cfg.HandoffGhqRoot != filepath.Join(home, "ghq") || len(cfg.HandoffAlways) != 0 {
+		t.Errorf("defaults: got %q, %q, %q, %q", cfg.HandoffRoot, cfg.HandoffVolume, cfg.HandoffGhqRoot, cfg.HandoffAlways)
 	}
 
 	t.Setenv("CHELLY_HANDOFF_GHQ_ROOT", "/home/user/ghq")
-	t.Setenv("CHELLY_HANDOFF_SESSION_DIRECTORY", testHandoffRoot+"/notes")
+	t.Setenv("CHELLY_HANDOFF_VOLUME", "agents")
+	t.Setenv("CHELLY_HANDOFF_ALWAYS", "github.com/example/notes/notes,github.com/example/app/main")
 
 	cfg, err = config.LoadConfigFrom(t.TempDir())
 	if err != nil {
 		t.Fatalf("LoadConfigFrom: %v", err)
 	}
 
-	if cfg.HandoffGhqRoot != "/home/user/ghq" || cfg.HandoffSession != testHandoffRoot+"/notes" {
-		t.Errorf("from env: got %q, %q", cfg.HandoffGhqRoot, cfg.HandoffSession)
+	if cfg.HandoffGhqRoot != "/home/user/ghq" || cfg.HandoffVolume != "agents" {
+		t.Errorf("from env: got %q, %q", cfg.HandoffGhqRoot, cfg.HandoffVolume)
 	}
+
+	assertStringSlice(t, "HandoffAlways", cfg.HandoffAlways,
+		[]string{"github.com/example/notes/notes", "github.com/example/app/main"})
 }
 
 func TestLoadConfigFrom_ProfilesAndWorkspaces(t *testing.T) {
@@ -915,7 +912,8 @@ func TestResolveRuntimeArgs(t *testing.T) {
 		},
 		HandoffRoot:    "",
 		HandoffGhqRoot: "",
-		HandoffSession: "",
+		HandoffVolume:  "",
+		HandoffAlways:  nil,
 		Profiles:       nil,
 		Workspaces:     nil,
 	}
@@ -941,7 +939,8 @@ func TestResolveRuntimeArgs_UsesContainerCmdBasename(t *testing.T) {
 		},
 		HandoffRoot:    "",
 		HandoffGhqRoot: "",
-		HandoffSession: "",
+		HandoffVolume:  "",
+		HandoffAlways:  nil,
 		Profiles:       nil,
 		Workspaces:     nil,
 	}
@@ -966,7 +965,8 @@ func TestResolveRuntimeArgs_IgnoresOtherRuntime(t *testing.T) {
 		},
 		HandoffRoot:    "",
 		HandoffGhqRoot: "",
-		HandoffSession: "",
+		HandoffVolume:  "",
+		HandoffAlways:  nil,
 		Profiles:       nil,
 		Workspaces:     nil,
 	}
@@ -989,7 +989,8 @@ func TestResolveRuntimeArgs_EnvVarOverridesConfig(t *testing.T) {
 		},
 		HandoffRoot:    "",
 		HandoffGhqRoot: "",
-		HandoffSession: "",
+		HandoffVolume:  "",
+		HandoffAlways:  nil,
 		Profiles:       nil,
 		Workspaces:     nil,
 	}

@@ -44,7 +44,8 @@ const (
 	keyRuntimeOptions   = "runtime_options"
 	keyHandoffRoot      = "handoff_root"
 	keyHandoffGhqRoot   = "handoff_ghq_root"
-	keyHandoffSession   = "handoff_session_directory"
+	keyHandoffVolume    = "handoff_volume"
+	keyHandoffAlways    = "handoff_always"
 	keyProfiles         = "profiles"
 	keyWorkspaces       = "workspaces"
 )
@@ -105,10 +106,18 @@ type Config struct {
 	RuntimeOptions   []RuntimeOption      `toml:"runtime_options"`
 	HandoffRoot      string               `toml:"handoff_root"`
 	HandoffGhqRoot   string               `toml:"handoff_ghq_root"`
-	HandoffSession   string               `toml:"handoff_session_directory"`
+	HandoffVolume    string               `toml:"handoff_volume"`
+	HandoffAlways    []string             `toml:"handoff_always"`
 	Profiles         map[string]Profile   `toml:"profiles"`
 	Workspaces       map[string]Workspace `toml:"workspaces"`
 }
+
+// DefaultHandoffVolume is the volume that holds the handoff clones, and
+// DefaultHandoffRoot where the containers of chelly handoff mount it.
+const (
+	DefaultHandoffVolume = "chelly-handoff"
+	DefaultHandoffRoot   = "/var/lib/chelly/handoff"
+)
 
 // DefaultProfile is the profile a run uses without --profile.
 const DefaultProfile = "default"
@@ -141,7 +150,8 @@ var validConfigKeys = []string{
 	keyEnvFiles,
 	keyHandoffRoot,
 	keyHandoffGhqRoot,
-	keyHandoffSession,
+	keyHandoffVolume,
+	keyHandoffAlways,
 }
 
 // FormatConfig serializes cfg to a TOML string representing the effective configuration.
@@ -172,7 +182,8 @@ func GetConfigValue(cfg Config, key string) (string, error) {
 		keyEnvFiles:         strings.Join(cfg.EnvFiles, ","),
 		keyHandoffRoot:      cfg.HandoffRoot,
 		keyHandoffGhqRoot:   cfg.HandoffGhqRoot,
-		keyHandoffSession:   cfg.HandoffSession,
+		keyHandoffVolume:    cfg.HandoffVolume,
+		keyHandoffAlways:    strings.Join(cfg.HandoffAlways, ","),
 		// The names only: their settings are tables that get does not print.
 		keyProfiles:   strings.Join(slices.Sorted(maps.Keys(cfg.Profiles)), ","),
 		keyWorkspaces: strings.Join(slices.Sorted(maps.Keys(cfg.Workspaces)), ","),
@@ -243,7 +254,7 @@ func configListValueFrom(viperInst *viper.Viper, key string) []string {
 
 func parseConfigValue(key, value string) (any, error) {
 	switch key {
-	case keyAdditionalMounts, keyInheritEnv, keyEnvFiles:
+	case keyAdditionalMounts, keyInheritEnv, keyEnvFiles, keyHandoffAlways:
 		return configListValue(value), nil
 	case keyInit, keyMountCwd:
 		b, err := strconv.ParseBool(value)
@@ -577,7 +588,8 @@ func LoadConfigFrom(configDir string) (Config, error) {
 		RuntimeOptions:   runtimeOptions,
 		HandoffRoot:      viperInst.GetString(keyHandoffRoot),
 		HandoffGhqRoot:   viperInst.GetString(keyHandoffGhqRoot),
-		HandoffSession:   viperInst.GetString(keyHandoffSession),
+		HandoffVolume:    viperInst.GetString(keyHandoffVolume),
+		HandoffAlways:    configListValueFrom(viperInst, keyHandoffAlways),
 		Profiles:         profiles,
 		Workspaces:       workspaces,
 	}, nil
@@ -615,33 +627,15 @@ func newViper(configDir string) *viper.Viper {
 }
 
 func setHandoffDefaults(viperInst *viper.Viper) error {
-	handoffRoot, err := defaultHandoffRoot()
-	if err != nil {
-		return err
-	}
-
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("getting home dir: %w", err)
 	}
 
-	viperInst.SetDefault(keyHandoffRoot, handoffRoot)
+	viperInst.SetDefault(keyHandoffRoot, DefaultHandoffRoot)
+	viperInst.SetDefault(keyHandoffVolume, DefaultHandoffVolume)
 	viperInst.SetDefault(keyHandoffGhqRoot, filepath.Join(home, "ghq"))
+	viperInst.SetDefault(keyHandoffAlways, []string{})
 
 	return nil
-}
-
-// defaultHandoffRoot is $XDG_DATA_HOME/chelly/handoff, falling back to
-// ~/.local/share like the XDG base directory specification.
-func defaultHandoffRoot() (string, error) {
-	if xdg := os.Getenv("XDG_DATA_HOME"); xdg != "" {
-		return filepath.Join(xdg, "chelly", "handoff"), nil
-	}
-
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("getting home dir: %w", err)
-	}
-
-	return filepath.Join(home, ".local", "share", "chelly", "handoff"), nil
 }

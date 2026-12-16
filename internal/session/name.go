@@ -17,26 +17,19 @@ limitations under the License.
 package session
 
 import (
+	"os"
 	"path/filepath"
-
-	"github.com/Warashi/chelly/internal/handoff"
 )
 
-// Name returns the session name of a run in dir that did not collect a
-// handoff: "<repo> / <handoff name>" inside a clone below the root, else the
-// name of the Git working tree around dir, else the name of dir.
-func (w Root) Name(dir string) string {
-	dir = resolve(dir)
-
-	if clone := w.cloneOf(dir); clone != "" {
-		name, err := handoff.Name(filepath.Base(clone))
-		if err == nil {
-			return filepath.Base(filepath.Dir(clone)) + " / " + name
-		}
+// Name returns the session name of a run in dir that mounts it: the name of
+// the Git working tree around dir, else the name of dir.
+func Name(dir string) string {
+	if physical, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = physical
 	}
 
 	for top := dir; ; top = filepath.Dir(top) {
-		if exists(filepath.Join(top, ".git")) {
+		if _, err := os.Stat(filepath.Join(top, ".git")); err == nil {
 			return filepath.Base(top)
 		}
 

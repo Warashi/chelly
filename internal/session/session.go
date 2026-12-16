@@ -21,17 +21,21 @@ package session
 import (
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
+	"path"
 	"slices"
 	"strings"
 
 	"github.com/Warashi/chelly/internal/handoff"
 )
 
-// ErrNoClone is returned when no clone of a handoff can be mounted.
-var ErrNoClone = errors.New("no clone")
+var (
+	// ErrNoClone is returned when no clone of a handoff can be mounted.
+	ErrNoClone = errors.New("no clone")
+
+	// ErrInvalidAlways is returned for a handoff_always entry that is not
+	// <ghq path>/<ID>.
+	ErrInvalidAlways = errors.New("invalid handoff_always entry")
+)
 
 // defaultBranches name the trunk of every repository, so a clone named after one
 // does not tell which repositories take part in a handoff.
@@ -43,21 +47,99 @@ func IsDefaultBranch(name string) bool {
 	return slices.Contains(defaultBranches, name)
 }
 
-// Root is the handoff root as a chelly run sees it.
-type Root struct {
-	root    string
-	ghqRoot string
-	fixed   []string
+// Clone is a clone of the handoff volume: the handoff ID below the ghq path
+// of its project.
+type Clone struct {
+	Project string
+	ID      string
 }
 
-// Plan is what a handoff session adds to a run.
+// Subpath is where the clone lives in the handoff volume.
+func (c Clone) Subpath() string {
+	return c.Project + "/" + c.ID
+}
+
+// Name is "<repo> / <handoff name>".
+func (c Clone) Name() string {
+	name, err := handoff.Name(c.ID)
+	if err != nil {
+		name = c.ID
+	}
+
+	return path.Base(c.Project) + " / " + name
+}
+
+// Root is the handoff root as the agent sees it, with the clones it found there.
+type Root struct {
+	root   string
+	clones []Clone
+}
+
+// Plan is what a session adds to a run.
 type Plan struct {
-	// Mounts are host:container specs that show each clone at its ghq path.
-	Mounts []string
-	// Targets are the clones the session writes to.
+	// Clones are the clones to mount, the always mounted ones first.
+	Clones []Clone
+	// Targets are the clones the session writes to, as paths below the root;
+	// several sessions share the always mounted ones.
 	Targets []string
-	// Skipped are clones whose project the configuration always mounts.
-	Skipped []string
+	// Skipped are clones of the handoff whose project is always mounted from
+	// another clone.
+	Skipped []Clone
+	// Collected tells that the session mounts clones of a handoff name.
+	Collected bool
+}
+
+// New returns the handoff root with the clone paths the agent listed below
+// it. A path that is not <root>/<ghq path>/<ID> is no clone a run mounts.
+func New(root string, paths []string) Root {
+	handoffRoot := Root{root: root, clones: nil}
+
+	for _, clonePath := range paths {
+		relative, ok := strings.CutPrefix(clonePath, root+"/")
+		if !ok || path.Clean(relative) != relative {
+			continue
+		}
+
+		project, id := path.Split(relative)
+		if project = strings.TrimSuffix(project, "/"); strings.Contains(project, "/") {
+			handoffRoot.clones = append(handoffRoot.clones, Clone{Project: project, ID: id})
+		}
+	}
+
+	return handoffRoot
+}
+
+// Plan returns the clones of always, given as <ghq path>/<ID> since a name
+// can hold a slash, followed, when collect is set, by every clone of the
+// handoff name.
+func (w Root) Plan(always []string, name string, collect bool) (Plan, error) {
+	plan := Plan{Clones: nil, Targets: nil, Skipped: nil, Collected: false}
+
+	for _, entry := range always {
+		clone, err := w.always(entry)
+		if err != nil {
+			return plan, err
+		}
+
+		plan.Clones = append(plan.Clones, clone)
+	}
+
+	if !collect {
+		return plan, nil
+	}
+
+	handoffID, err := handoff.ID(name)
+	if err != nil {
+		return plan, fmt.Errorf("resolving handoff name: %w", err)
+	}
+
+	w.collect(&plan, handoffID)
+
+	if !plan.Collected {
+		return plan, fmt.Errorf("%w named '%s' under %s", ErrNoClone, name, w.root)
+	}
+
+	return plan, nil
 }
 
 // Candidate is a handoff name and the projects that have a clone of it.
@@ -66,92 +148,22 @@ type Candidate struct {
 	Projects []string
 }
 
-// New returns the handoff root whose clones mount under ghqRoot in the
-// container. Mount sources inside root are fixed: the configuration always
-// mounts them and several sessions share them.
-func New(root, ghqRoot string, mounts []string) Root {
-	physical, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		physical = ""
-	}
-
-	handoffRoot := Root{root: physical, ghqRoot: ghqRoot, fixed: nil}
-
-	for _, mount := range mounts {
-		source, _, _ := strings.Cut(mount, ":")
-		if !filepath.IsAbs(source) {
-			continue
-		}
-
-		if source = resolve(source); handoffRoot.inside(source) {
-			handoffRoot.fixed = append(handoffRoot.fixed, source)
-		}
-	}
-
-	return handoffRoot
-}
-
-// Collect returns the mounts of every clone of the handoff NAME.
-func (w Root) Collect(name string) (Plan, error) {
-	plan := Plan{Mounts: nil, Targets: nil, Skipped: nil}
-
-	handoffID, err := handoff.ID(name)
-	if err != nil {
-		return plan, fmt.Errorf("resolving handoff name: %w", err)
-	}
-
-	if w.root == "" {
-		return plan, fmt.Errorf("%w named '%s': the handoff root does not exist", ErrNoClone, name)
-	}
-
-	for _, clone := range w.clones() {
-		project, ok := w.project(clone)
-		if !ok || filepath.Base(clone) != handoffID {
-			continue
-		}
-
-		if w.isFixedProject(project) {
-			plan.Skipped = append(plan.Skipped, clone)
-
-			continue
-		}
-
-		plan.Mounts = append(plan.Mounts, clone+":"+w.ghqRoot+"/"+project)
-		plan.Targets = append(plan.Targets, clone)
-	}
-
-	if len(plan.Mounts) == 0 {
-		return plan, fmt.Errorf("%w named '%s' under %s", ErrNoClone, name, w.root)
-	}
-
-	return plan, nil
-}
-
-// Target returns the clone that contains dir unless the configuration always
-// mounts it.
-func (w Root) Target(dir string) (string, bool) {
-	clone := w.cloneOf(resolve(dir))
-
-	return clone, clone != "" && !slices.Contains(w.fixed, clone)
-}
-
-// Candidates returns the handoff names starting with prefix that Collect would
-// find, sorted by name.
-func (w Root) Candidates(prefix string) []Candidate {
+// Candidates returns the handoff names starting with prefix that Plan would
+// collect, sorted by name, leaving out the projects of always.
+func (w Root) Candidates(prefix string, always []string) []Candidate {
 	found := map[string][]string{}
 
-	for _, clone := range w.clones() {
-		project, ok := w.project(clone)
-		if !ok || w.isFixedProject(project) {
+	for _, clone := range w.clones {
+		if slices.ContainsFunc(always, func(entry string) bool { return strings.HasPrefix(entry, clone.Project+"/") }) {
 			continue
 		}
 
-		name, err := handoff.Name(filepath.Base(clone))
+		name, err := handoff.Name(clone.ID)
 		if err != nil || !strings.HasPrefix(name, prefix) || IsDefaultBranch(name) {
 			continue
 		}
 
-		found[name] = append(found[name], project)
+		found[name] = append(found[name], clone.Project)
 	}
 
 	candidates := make([]Candidate, 0, len(found))
@@ -165,88 +177,46 @@ func (w Root) Candidates(prefix string) []Candidate {
 	return candidates
 }
 
-// clones lists the first directories with a .git below root, two or more levels
-// deep. WalkDir does not follow symlinks, so clones outside root are not found.
-func (w Root) clones() []string {
-	if w.root == "" {
-		return nil
-	}
+// collect adds the clones of handoffID to plan, which holds only the always
+// mounted ones: one of those is mounted once, and another clone of their
+// projects not at all.
+func (w Root) collect(plan *Plan, handoffID string) {
+	fixed := slices.Clone(plan.Clones)
 
-	var clones []string
-
-	_ = filepath.WalkDir(w.root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return nil //nolint:nilerr // an unreadable directory holds no clone a run could mount
+	for _, clone := range w.clones {
+		if clone.ID != handoffID {
+			continue
 		}
 
-		if !entry.IsDir() {
-			return nil
-		}
+		plan.Collected = true
 
-		if entry.Name() == ".git" {
-			return filepath.SkipDir
-		}
-
-		if strings.Count(strings.TrimPrefix(path, w.root), "/") >= 2 && exists(filepath.Join(path, ".git")) {
-			clones = append(clones, path)
-
-			return filepath.SkipDir
-		}
-
-		return nil
-	})
-
-	return clones
-}
-
-// project returns the ghq path of a clone; a ghq path has a host and at least
-// one more component.
-func (w Root) project(clone string) (string, bool) {
-	project := filepath.Dir(strings.TrimPrefix(clone, w.root+"/"))
-
-	return project, strings.Contains(project, "/")
-}
-
-func (w Root) isFixedProject(project string) bool {
-	prefix := filepath.Join(w.root, project) + "/"
-
-	return slices.ContainsFunc(w.fixed, func(path string) bool { return strings.HasPrefix(path, prefix) })
-}
-
-// cloneOf returns the first directory with a .git from the root down to the
-// physical path dir, or "" outside the root.
-func (w Root) cloneOf(dir string) string {
-	if !w.inside(dir) {
-		return ""
-	}
-
-	path := w.root
-
-	for component := range strings.SplitSeq(strings.TrimPrefix(dir, w.root+"/"), "/") {
-		path = filepath.Join(path, component)
-		if exists(filepath.Join(path, ".git")) {
-			return path
+		switch {
+		case slices.Contains(fixed, clone):
+		case slices.ContainsFunc(fixed, func(c Clone) bool { return c.Project == clone.Project }):
+			plan.Skipped = append(plan.Skipped, clone)
+		default:
+			plan.Clones = append(plan.Clones, clone)
+			plan.Targets = append(plan.Targets, w.root+"/"+clone.Subpath())
 		}
 	}
-
-	return ""
 }
 
-func (w Root) inside(path string) bool {
-	return w.root != "" && strings.HasPrefix(path, w.root+"/")
-}
+func (w Root) always(entry string) (Clone, error) {
+	project, handoffID := path.Split(entry)
+	project = strings.TrimSuffix(project, "/")
 
-// resolve returns the physical path, or the cleaned path when it does not exist.
-func resolve(path string) string {
-	if physical, err := filepath.EvalSymlinks(path); err == nil {
-		return physical
+	if !strings.Contains(project, "/") || path.Clean(project) != project {
+		return Clone{}, fmt.Errorf("%w %q: want <ghq path>/<ID>", ErrInvalidAlways, entry)
 	}
 
-	return filepath.Clean(path)
-}
+	if _, err := handoff.Name(handoffID); err != nil {
+		return Clone{}, fmt.Errorf("%w %q: %w", ErrInvalidAlways, entry, err)
+	}
 
-func exists(path string) bool {
-	_, err := os.Stat(path)
+	clone := Clone{Project: project, ID: handoffID}
+	if !slices.Contains(w.clones, clone) {
+		return clone, fmt.Errorf("%w for handoff_always %q under %s", ErrNoClone, entry, w.root)
+	}
 
-	return err == nil
+	return clone, nil
 }

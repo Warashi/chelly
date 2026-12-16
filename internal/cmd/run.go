@@ -83,7 +83,8 @@ func newRunCommand() *cobra.Command {
 		Short: "Run a command in the chelly container",
 		Long: `Run a command inside the chelly container, mounting the current directory.
 
---handoff NAME also mounts every agent clone of the handoff NAME at its ghq path.
+The clones of handoff_always are mounted at their ghq paths; --handoff NAME
+also mounts every agent clone of the handoff NAME there.
 --profile NAME adds the runtime arguments of the configured profile NAME and runs
 its pre_run commands first; without it, the profile "default" applies.
 --workspace NAME adds the mounts of the configured workspace NAME.
@@ -119,10 +120,6 @@ func run(ctx context.Context, opts runOptions, args []string, stderr io.Writer) 
 		return err
 	}
 
-	if cfg.Workdir == "" {
-		return ErrNoWorkdir
-	}
-
 	profileName, profile, extraArgs, err := runtimeArgs(cfg, opts)
 	if err != nil {
 		return err
@@ -137,12 +134,13 @@ func run(ctx context.Context, opts runOptions, args []string, stderr io.Writer) 
 		return fmt.Errorf("getting working directory: %w", err)
 	}
 
-	mounts, targets, err := startSession(ctx, &cfg, opts, currentDir, stderr)
+	mounts, err := startSession(ctx, &cfg, opts, currentDir, stderr)
 	if err != nil {
 		return err
 	}
 
-	if err := runHooks(ctx, profile.PreRun, currentDir, profileName, mounts, stderr); err != nil {
+	hookEnv := hookMounts{binds: cfg.AdditionalMounts, clones: subpaths(mounts.clones), volume: cfg.HandoffVolume}
+	if err := runHooks(ctx, profile.PreRun, currentDir, profileName, hookEnv, stderr); err != nil {
 		return err
 	}
 
@@ -158,11 +156,11 @@ func run(ctx context.Context, opts runOptions, args []string, stderr io.Writer) 
 		ContainerCmd:     cfg.ContainerCmd,
 		Workdir:          cfg.Workdir,
 		Init:             cfg.Init,
-		AdditionalMounts: mounts,
-		MountArgs:        nil,
+		AdditionalMounts: cfg.AdditionalMounts,
+		MountArgs:        mounts.args,
 		InheritEnv:       cfg.InheritEnv,
 		EnvFiles:         envFiles,
-		ExtraArgs:        append(extraArgs, container.ClonesLabelArgs(targets)...),
+		ExtraArgs:        append(extraArgs, container.ClonesLabelArgs(mounts.targets)...),
 	}, mountedDir, tty, args, autoMounts...)
 
 	return execContainer(cfg.ContainerCmd, containerArgs)
@@ -217,23 +215,12 @@ func resolveEnvFiles(cfg config.Config, dir string, stderr io.Writer) ([]string,
 	return envFiles, nil
 }
 
-// loadRunConfig loads the configuration a run sees: --handoff starts in the
-// session directory, and --workspace adds its mounts after the configured ones.
+// loadRunConfig loads the configuration a run sees: --workspace adds its
+// mounts after the configured ones.
 func loadRunConfig(opts runOptions) (config.Config, error) {
 	cfg, err := config.LoadConfig()
 	if err != nil {
 		return cfg, fmt.Errorf("loading config: %w", err)
-	}
-
-	if opts.handoffSet && cfg.HandoffSession != "" {
-		if err := os.Chdir(cfg.HandoffSession); err != nil {
-			return cfg, fmt.Errorf("entering the handoff session directory: %w", err)
-		}
-
-		// The working directory decides the default workdir, so load again.
-		if cfg, err = config.LoadConfig(); err != nil {
-			return cfg, fmt.Errorf("loading config: %w", err)
-		}
 	}
 
 	if opts.workspaceSet {

@@ -216,13 +216,15 @@ func TestHandoffCreate_RunsTheAgentInTheHandoffRootWithoutOwnerSecrets(t *testin
 	}
 
 	calls := readCalls(t, logFile)
-	for _, want := range []string{"--workdir " + root, "--env TERM", "bash -euc"} {
+
+	volumeMount := "--mount type=volume,src=" + config.DefaultHandoffVolume + ",dst=" + root
+	for _, want := range []string{volumeMount, "--workdir " + root, "--env TERM", "bash -euc"} {
 		if !strings.Contains(calls, want) {
 			t.Errorf("calls lack %q:\n%s", want, calls)
 		}
 	}
 
-	for _, unwanted := range []string{"--tty", "--env SSH_AUTH_SOCK"} {
+	for _, unwanted := range []string{"--tty", "--env SSH_AUTH_SOCK", "--volume " + root, "--volume " + owner} {
 		if strings.Contains(calls, unwanted) {
 			t.Errorf("calls contain %q:\n%s", unwanted, calls)
 		}
@@ -239,7 +241,7 @@ run_args = ["--network=default"]
 
 [profiles.handoff]
 run_args = ["--network=none"]
-pre_run = [["sh", "-c", 'printf "%s|%s" "$CHELLY_AGENT_PROFILE" "$(pwd -P)" > "$HOOK_LOG"']]
+pre_run = [["sh", "-c", 'printf "%s|%s|%s" "$CHELLY_AGENT_PROFILE" "$CHELLY_HANDOFF_VOLUME" "$(pwd -P)" > "$HOOK_LOG"']]
 `)
 	setHandoffEnv(t)
 	t.Setenv("XDG_CONFIG_HOME", configHome)
@@ -258,13 +260,13 @@ pre_run = [["sh", "-c", 'printf "%s|%s" "$CHELLY_AGENT_PROFILE" "$(pwd -P)" > "$
 		t.Errorf("calls do not use only the handoff profile:\n%s", calls)
 	}
 
-	physicalRoot, err := filepath.EvalSymlinks(root)
+	physicalOwner, err := filepath.EvalSymlinks(owner)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if log := hookLog(t); log != config.HandoffProfile+"|"+physicalRoot {
-		t.Errorf("hook saw %q, want the handoff profile in the handoff root", log)
+	if log := hookLog(t); log != config.HandoffProfile+"|"+config.DefaultHandoffVolume+"|"+physicalOwner {
+		t.Errorf("hook saw %q, want the handoff profile and volume in the current directory", log)
 	}
 
 	second := cloneOwnerRepo(t, owner, "other")

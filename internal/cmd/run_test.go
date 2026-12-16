@@ -163,8 +163,8 @@ mount_cwd = false`)
 		t.Fatalf("Execute = %v, want %v", err, cmd.ErrNoWorkdir)
 	}
 
-	if calls := readCalls(t, logFile); calls != "" {
-		t.Errorf("runtime was called: %q", calls)
+	if calls := readCalls(t, logFile); strings.Contains(calls, cmdRun+" ") {
+		t.Errorf("calls %q reached run without a workdir", calls)
 	}
 }
 

@@ -31,215 +31,185 @@ import (
 )
 
 const (
-	ghqRoot = "/home/user/ghq"
+	root    = "/handoff"
 	nameFix = "fix"
 	libPath = "github.com/acme/lib"
+	appPath = "github.com/example/app"
+	notes   = "github.com/example/notes/notes"
 	login   = "\u30ed\u30b0\u30a4\u30f3"
 )
 
 var errUnknown = errors.New("cannot list containers")
 
-type fixture struct {
-	root  string
-	fixed string
-}
+// newRoot returns the handoff root with the clones at paths below it and a
+// notes clone.
+func newRoot(paths ...string) session.Root {
+	clones := make([]string, 0, 1+len(paths))
+	clones = append(clones, root+"/"+notes)
 
-// newFixture returns a handoff root with a notes clone the configuration
-// always mounts.
-func newFixture(t *testing.T) fixture {
-	t.Helper()
-
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+	for _, path := range paths {
+		clones = append(clones, root+"/"+path)
 	}
 
-	fixt := fixture{root: root, fixed: ""}
-	fixt.fixed = fixt.clone(t, "github.com/example/notes/notes")
-
-	return fixt
+	return session.New(root, clones)
 }
 
-func (f fixture) clone(t *testing.T, path string) string {
-	t.Helper()
-
-	clone := filepath.Join(f.root, path)
-	if err := os.MkdirAll(filepath.Join(clone, ".git"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	return clone
+func clone(project, id string) session.Clone {
+	return session.Clone{Project: project, ID: id}
 }
 
-func (f fixture) handoffRoot() session.Root {
-	return session.New(f.root, ghqRoot, []string{
-		"/nix:/nix:ro",
-		"claude-state:/home/user/.claude",
-		f.fixed + ":" + ghqRoot + "/github.com/example/notes",
-	})
-}
-
-func TestCollect_MountsEveryCloneOfTheNameAtItsGhqPath(t *testing.T) {
+func TestPlan_MountsEveryCloneOfTheNameAfterTheAlwaysMountedOnes(t *testing.T) {
 	t.Parallel()
 
-	fixt := newFixture(t)
-	lib := fixt.clone(t, "github.com/acme/lib/fix")
-	app := fixt.clone(t, "github.com/example/app/fix")
-	deep := fixt.clone(t, "gitlab.com/group/sub/tool/fix")
-	fixt.clone(t, "github.com/example/app/other")
-	fixt.clone(t, "github.com/acme/lib/fix/deps/fix")
+	handoffRoot := newRoot(libPath+"/fix", appPath+"/fix", "gitlab.com/group/sub/tool/fix", appPath+"/other")
 
-	if err := os.MkdirAll(filepath.Join(fixt.root, "github.com/example/empty/fix"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	plan, err := fixt.handoffRoot().Collect(nameFix)
+	plan, err := handoffRoot.Plan([]string{notes}, nameFix, true)
 	if err != nil {
-		t.Fatalf("Collect: %v", err)
+		t.Fatalf("Plan: %v", err)
 	}
 
-	want := []string{
-		lib + ":" + ghqRoot + "/github.com/acme/lib",
-		app + ":" + ghqRoot + "/github.com/example/app",
-		deep + ":" + ghqRoot + "/gitlab.com/group/sub/tool",
+	want := []session.Clone{
+		clone("github.com/example/notes", "notes"),
+		clone(libPath, nameFix), clone(appPath, nameFix), clone("gitlab.com/group/sub/tool", nameFix),
 	}
-	slices.Sort(want)
-	slices.Sort(plan.Mounts)
-
-	if !slices.Equal(plan.Mounts, want) {
-		t.Errorf("Mounts = %v, want %v", plan.Mounts, want)
+	if !slices.Equal(plan.Clones, want) || !plan.Collected {
+		t.Errorf("Clones = %v, Collected = %v, want %v", plan.Clones, plan.Collected, want)
 	}
 
-	if len(plan.Targets) != len(want) {
-		t.Errorf("Targets = %v, want the %d collected clones", plan.Targets, len(want))
+	wantTargets := []string{
+		root + "/" + libPath + "/fix", root + "/" + appPath + "/fix", root + "/gitlab.com/group/sub/tool/fix",
+	}
+	if !slices.Equal(plan.Targets, wantTargets) {
+		t.Errorf("Targets = %v, want %v", plan.Targets, wantTargets)
 	}
 }
 
-func TestCollect_ResolvesTheNameToItsID(t *testing.T) {
+func TestPlan_WithoutCollectingMountsTheAlwaysMountedClones(t *testing.T) {
 	t.Parallel()
 
-	fixt := newFixture(t)
+	plan, err := newRoot(libPath+"/fix").Plan([]string{notes}, "", false)
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+
+	if want := []session.Clone{clone("github.com/example/notes", "notes")}; !slices.Equal(plan.Clones, want) ||
+		plan.Targets != nil || plan.Collected {
+		t.Errorf("Plan = %+v, want only %v", plan, want)
+	}
+
+	if plan.Clones[0].Name() != "notes / notes" || plan.Clones[0].Subpath() != notes {
+		t.Errorf("Name, Subpath = %q, %q", plan.Clones[0].Name(), plan.Clones[0].Subpath())
+	}
+}
+
+func TestPlan_TakesTheAlwaysMountedClonesByID(t *testing.T) {
+	t.Parallel()
+
 	name := login + "/fix"
-	clone := fixt.clone(t, "github.com/acme/lib/x-"+hex.EncodeToString([]byte(name)))
+	handoffID := "x-" + hex.EncodeToString([]byte(name))
 
-	plan, err := fixt.handoffRoot().Collect(name)
+	plan, err := newRoot(libPath+"/"+handoffID).Plan([]string{libPath + "/" + handoffID}, "", false)
 	if err != nil {
-		t.Fatalf("Collect: %v", err)
+		t.Fatalf("Plan: %v", err)
 	}
 
-	if want := []string{clone + ":" + ghqRoot + "/github.com/acme/lib"}; !slices.Equal(plan.Mounts, want) {
-		t.Errorf("Mounts = %v, want %v", plan.Mounts, want)
+	if want := []session.Clone{clone(libPath, handoffID)}; !slices.Equal(plan.Clones, want) {
+		t.Errorf("Clones = %v, want %v", plan.Clones, want)
+	}
+
+	if got := plan.Clones[0].Name(); got != "lib / "+name {
+		t.Errorf("Name = %q, want the handoff name", got)
 	}
 }
 
-func TestCollect_SkipsProjectsTheConfigurationMounts(t *testing.T) {
+func TestPlan_SkipsTheProjectsOfTheAlwaysMountedClones(t *testing.T) {
 	t.Parallel()
 
-	fixt := newFixture(t)
-	notes := fixt.clone(t, "github.com/example/notes/fix")
-	lib := fixt.clone(t, "github.com/acme/lib/fix")
+	handoffRoot := newRoot("github.com/example/notes/fix", libPath+"/fix", "github.com/example/notes/other/notes")
 
-	plan, err := fixt.handoffRoot().Collect(nameFix)
+	plan, err := handoffRoot.Plan([]string{notes}, nameFix, true)
 	if err != nil {
-		t.Fatalf("Collect: %v", err)
+		t.Fatalf("Plan: %v", err)
 	}
 
-	if want := []string{lib + ":" + ghqRoot + "/github.com/acme/lib"}; !slices.Equal(plan.Mounts, want) {
-		t.Errorf("Mounts = %v, want %v", plan.Mounts, want)
+	want := []session.Clone{clone("github.com/example/notes", "notes"), clone(libPath, nameFix)}
+	if !slices.Equal(plan.Clones, want) {
+		t.Errorf("Clones = %v, want %v", plan.Clones, want)
 	}
 
-	if !slices.Equal(plan.Skipped, []string{notes}) {
-		t.Errorf("Skipped = %v, want %v", plan.Skipped, []string{notes})
+	if skipped := []session.Clone{clone("github.com/example/notes", nameFix)}; !slices.Equal(plan.Skipped, skipped) {
+		t.Errorf("Skipped = %v, want %v", plan.Skipped, skipped)
 	}
 }
 
-func TestCollect_DoesNotFollowSymlinksOutOfTheRoot(t *testing.T) {
+func TestPlan_AHandoffOfTheAlwaysMountedCloneMountsItOnce(t *testing.T) {
 	t.Parallel()
 
-	fixt := newFixture(t)
-	outside := t.TempDir()
-
-	if err := os.MkdirAll(filepath.Join(outside, "acme/lib/fix/.git"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.Symlink(outside, filepath.Join(fixt.root, "github.com/evil")); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.MkdirAll(filepath.Join(fixt.root, "github.com/acme"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	err := os.Symlink(filepath.Join(outside, "acme/lib/fix"), filepath.Join(fixt.root, "github.com/acme/fix"))
+	plan, err := newRoot().Plan([]string{notes}, "notes", true)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("Plan: %v", err)
 	}
 
-	if _, err := fixt.handoffRoot().Collect(nameFix); !errors.Is(err, session.ErrNoClone) {
-		t.Errorf("Collect = %v, want %v", err, session.ErrNoClone)
+	if len(plan.Clones) != 1 || plan.Targets != nil || !plan.Collected {
+		t.Errorf("Plan = %+v, want the notes clone once, written by other sessions too", plan)
 	}
 }
 
-func TestCollect_RejectsUnknownAndMalformedNames(t *testing.T) {
+func TestPlan_RejectsUnknownAndMalformedNames(t *testing.T) {
 	t.Parallel()
 
-	fixt := newFixture(t)
+	handoffRoot := newRoot(libPath+"/fix", "lone/fix", "github.com/acme/../fix")
 
-	if _, err := fixt.handoffRoot().Collect("nothing"); !errors.Is(err, session.ErrNoClone) {
-		t.Errorf("Collect(nothing) = %v, want %v", err, session.ErrNoClone)
-	}
-
-	for _, name := range []string{"", "a\tb"} {
-		if _, err := fixt.handoffRoot().Collect(name); !errors.Is(err, handoff.ErrInvalidName) {
-			t.Errorf("Collect(%q) = %v, want %v", name, err, handoff.ErrInvalidName)
+	for _, name := range []string{"nothing", "lone"} {
+		if _, err := handoffRoot.Plan(nil, name, true); !errors.Is(err, session.ErrNoClone) {
+			t.Errorf("Plan(%s) = %v, want %v", name, err, session.ErrNoClone)
 		}
 	}
 
-	missing := session.New(filepath.Join(fixt.root, "missing"), ghqRoot, nil)
-	if _, err := missing.Collect(nameFix); !errors.Is(err, session.ErrNoClone) {
-		t.Errorf("Collect without a root = %v, want %v", err, session.ErrNoClone)
+	for _, name := range []string{"", "a\tb"} {
+		if _, err := handoffRoot.Plan(nil, name, true); !errors.Is(err, handoff.ErrInvalidName) {
+			t.Errorf("Plan(%q) = %v, want %v", name, err, handoff.ErrInvalidName)
+		}
+	}
+
+	if _, err := handoffRoot.Plan([]string{libPath + "/other"}, "", false); !errors.Is(err, session.ErrNoClone) {
+		t.Errorf("Plan with a missing always clone = %v, want %v", err, session.ErrNoClone)
+	}
+
+	malformed := []string{"notes", "lone/fix", "github.com/acme/../lib/fix", libPath + "/", libPath + "/x-6d61696e"}
+	for _, entry := range malformed {
+		if _, err := handoffRoot.Plan([]string{entry}, "", false); !errors.Is(err, session.ErrInvalidAlways) {
+			t.Errorf("Plan with always %q = %v, want %v", entry, err, session.ErrInvalidAlways)
+		}
 	}
 }
 
-func TestCandidates_ListTheNamesCollectWouldFind(t *testing.T) {
+func TestCandidates_ListTheNamesPlanWouldCollect(t *testing.T) {
 	t.Parallel()
 
-	fixt := newFixture(t)
-
-	for _, path := range []string{
-		"github.com/acme/lib/fix",
-		"github.com/example/app/fix",
-		"github.com/acme/lib/x-" + hex.EncodeToString([]byte(login)),
-		"github.com/acme/lib/feature",
-		"github.com/acme/lib/main",
+	handoffRoot := newRoot(
+		libPath+"/fix",
+		appPath+"/fix",
+		libPath+"/x-"+hex.EncodeToString([]byte(login)),
+		libPath+"/feature",
+		libPath+"/main",
 		"github.com/example/notes/only-notes",
 		"repo/lone",
-		"github.com/acme/lib/x-666978",
-	} {
-		fixt.clone(t, path)
-	}
-
-	if err := os.MkdirAll(filepath.Join(fixt.root, "github.com/acme/lib/nogit"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+		libPath+"/x-666978",
+	)
 
 	want := []session.Candidate{
 		{Name: "feature", Projects: []string{libPath}},
-		{Name: nameFix, Projects: []string{libPath, "github.com/example/app"}},
+		{Name: nameFix, Projects: []string{libPath, appPath}},
 		{Name: login, Projects: []string{libPath}},
 	}
 
-	if got := fixt.handoffRoot().Candidates(""); !slices.EqualFunc(got, want, equalCandidate) {
+	if got := handoffRoot.Candidates("", []string{notes}); !slices.EqualFunc(got, want, equalCandidate) {
 		t.Errorf("Candidates() = %v, want %v", got, want)
 	}
 
-	if got := fixt.handoffRoot().Candidates("f"); !slices.EqualFunc(got, want[:2], equalCandidate) {
+	if got := handoffRoot.Candidates("f", []string{notes}); !slices.EqualFunc(got, want[:2], equalCandidate) {
 		t.Errorf("Candidates(f) = %v, want %v", got, want[:2])
-	}
-
-	if got := session.New(filepath.Join(fixt.root, "missing"), ghqRoot, nil).Candidates(""); len(got) != 0 {
-		t.Errorf("Candidates without a root = %v, want none", got)
 	}
 }
 
@@ -247,51 +217,20 @@ func equalCandidate(a, b session.Candidate) bool {
 	return a.Name == b.Name && slices.Equal(a.Projects, b.Projects)
 }
 
-func TestTarget_IsTheCloneAroundTheDirectory(t *testing.T) {
-	t.Parallel()
-
-	fixt := newFixture(t)
-	app := fixt.clone(t, "github.com/example/app/fix")
-	sub := filepath.Join(app, "sub")
-
-	if err := os.MkdirAll(sub, 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	handoffRoot := fixt.handoffRoot()
-
-	if got, ok := handoffRoot.Target(sub); !ok || got != app {
-		t.Errorf("Target(sub) = %q, %v, want %q", got, ok, app)
-	}
-
-	for _, dir := range []string{fixt.fixed, fixt.root, t.TempDir()} {
-		if got, ok := handoffRoot.Target(dir); ok {
-			t.Errorf("Target(%s) = %q, want no target", dir, got)
-		}
-	}
-}
-
 func TestName_NamesTheSessionAfterWhereItRuns(t *testing.T) {
 	t.Parallel()
 
-	fixt := newFixture(t)
-	clone := fixt.clone(t, "github.com/acme/lib/x-"+hex.EncodeToString([]byte(login)))
 	repo := filepath.Join(t.TempDir(), "app")
 	plain := t.TempDir()
 
-	for _, dir := range []string{filepath.Join(clone, "sub"), filepath.Join(repo, ".git"), filepath.Join(repo, "src")} {
+	for _, dir := range []string{filepath.Join(repo, ".git"), filepath.Join(repo, "src")} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	for dir, want := range map[string]string{
-		filepath.Join(clone, "sub"): "lib / " + login,
-		fixt.fixed:                  "notes / notes",
-		filepath.Join(repo, "src"):  "app",
-		plain:                       filepath.Base(plain),
-	} {
-		if got := fixt.handoffRoot().Name(dir); got != want {
+	for dir, want := range map[string]string{filepath.Join(repo, "src"): "app", plain: filepath.Base(plain)} {
+		if got := session.Name(dir); got != want {
 			t.Errorf("Name(%s) = %q, want %q", dir, got, want)
 		}
 	}
@@ -324,10 +263,9 @@ func runningClones(left int, clones ...string) session.InUse {
 func TestWaitUntilFree_RefusesClonesAnotherContainerWritesTo(t *testing.T) {
 	t.Parallel()
 
-	fixt := newFixture(t)
-	lib := fixt.clone(t, "github.com/acme/lib/fix")
-	app := fixt.clone(t, "github.com/example/app/fix")
-	inUse := runningClones(1, fixt.fixed, lib+"/sub", app)
+	lib := root + "/" + libPath + "/fix"
+	app := root + "/" + appPath + "/fix"
+	inUse := runningClones(1, root+"/"+notes, lib+"/sub", app)
 
 	err := session.WaitUntilFree(t.Context(), inUse, []string{lib, app}, 0, time.Millisecond)
 	if !errors.Is(err, session.ErrBusy) {
@@ -342,8 +280,7 @@ func TestWaitUntilFree_RefusesClonesAnotherContainerWritesTo(t *testing.T) {
 func TestWaitUntilFree_WaitsForTheReplacedContainerToStop(t *testing.T) {
 	t.Parallel()
 
-	fixt := newFixture(t)
-	app := fixt.clone(t, "github.com/example/app/fix")
+	app := root + "/" + appPath + "/fix"
 
 	err := session.WaitUntilFree(t.Context(), runningClones(2, app), []string{app}, time.Minute, time.Millisecond)
 	if err != nil {

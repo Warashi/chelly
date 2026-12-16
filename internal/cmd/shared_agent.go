@@ -82,7 +82,6 @@ func startSharedAgent(ctx context.Context, cfg config.Config) (*sharedAgent, err
 	// Not bound to ctx: the pipe, not a signal, ends the container.
 	//nolint:gosec // configured runtime
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), cfg.ContainerCmd, agent.runArgs([]string{"cat"})...)
-	cmd.Dir = cfg.HandoffRoot
 	cmd.Env = withoutOwnerOnly(os.Environ(), func(entry string) string {
 		name, _, _ := strings.Cut(entry, "=")
 

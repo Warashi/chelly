@@ -40,18 +40,20 @@ Run a command inside the chelly container.
 - Parses its own flags only before the command, so flags after the command go to the command
 - `--profile NAME` selects the profile NAME (see `profiles` below); without it, the profile `default` applies when configured. An unknown or empty NAME fails without starting
   - Appends the profile's `run_args` after the `runtime_options` for `run`; a `--pull` among them is rejected
-  - Runs the profile's `pre_run` commands in order right before starting the container, after the busy check, in the current directory, with their output on stderr; a failing command stops the run. They see `CHELLY_AGENT_PROFILE` (the profile name), `CHELLY_SESSION_NAME`, and `CHELLY_RUN_MOUNTS` (the additional mounts of the run, including `--workspace` and `--handoff`, comma-separated)
+  - Runs the profile's `pre_run` commands in order right before starting the container, after the busy check, in the current directory, with their output on stderr; a failing command stops the run. They see `CHELLY_AGENT_PROFILE` (the profile name), `CHELLY_SESSION_NAME`, `CHELLY_RUN_MOUNTS` (the `additional_mounts` of the run, including `--workspace`, comma-separated), `CHELLY_RUN_CLONES` (the subpaths of the mounted clones in `handoff_volume`, comma-separated), and `CHELLY_HANDOFF_VOLUME`
 - `--workspace NAME` adds the `additional_mounts` of the configured workspace NAME after the configured ones; an unknown or empty NAME fails without starting
-- `--handoff NAME` mounts every clone of the handoff NAME under `handoff_root` at `<handoff_ghq_root>/<ghq path>`, after the workspace mounts
-  - Starts in `handoff_session_directory` when set, wherever it is invoked
-  - Clones are the first directories with `.git` at least two levels below the root, found without following symlinks; the ghq path has at least two components
-  - A project whose clone is an `additional_mounts` source inside `handoff_root` is always mounted from that clone, so its clones of NAME are skipped with a warning
-  - `main` and `master` name no handoff; they start a run without collected clones and a warning
+- Mounts each clone of `handoff_always` (`<ghq path>/<ID>` below `handoff_root`) at `<handoff_ghq_root>/<ghq path>` as a subpath of `handoff_volume`, after the workspace mounts; fails without starting when one is missing or malformed. The clones are found by listing the volume in one container of the `handoff` profile, as `chelly handoff` would, before the image is run
+- `--handoff NAME` also mounts every clone of the handoff NAME that way
+  - Clones are the first directories with `.git` below `handoff_root`, found without following symlinks; the ghq path has at least two components
+  - A clone of NAME in the project of a `handoff_always` clone is skipped with a warning, unless it is that clone, which is mounted once
+  - `main` and `master` name no handoff; they start a run without their clones and a warning
   - Fails without starting when no clone of NAME exists or NAME is invalid or empty
-- Labels the container `io.github.warashi.chelly.clones` with a JSON array of the clones the run writes to: the collected clones and the clone around the current directory, but not the `additional_mounts` clones inside `handoff_root` or the root itself
+- Without a `workdir`, which `mount_cwd` false leaves unset, starts in the first mounted clone, and fails without starting when no clone is mounted
+- Labels the container `io.github.warashi.chelly.clones` with a JSON array of the clones of NAME, as paths below `handoff_root`; the `handoff_always` clones are shared by several sessions and left out
 - Refuses to start while another running container is labeled with a clone the run writes to. Busy clones are rechecked every 0.5 s for 10 s, because a restarted agent starts before the runtime removes its old container. Labeled containers are listed with `ps --quiet --filter label=…` and their labels read with `inspect`; when `ps` fails, the run does not start, and a non-zero `inspect` still counts what it printed, because a container that stops in between makes it fail
-- Sets `CHELLY_SESSION_NAME` in the container, e.g. for the entrypoint to hand it to the agent. The name is `--session-name NAME` (an empty NAME fails), else the handoff NAME when `--handoff` collected clones, else `<repo> / <handoff name>` inside a clone below `handoff_root`, else the name of the Git working tree around the current directory, else the name of the current directory
+- Sets `CHELLY_SESSION_NAME` in the container, e.g. for the entrypoint to hand it to the agent. The name is `--session-name NAME` (an empty NAME fails), else the handoff NAME when `--handoff` collected clones, else `<repo> / <handoff name>` of the first clone when `mount_cwd` is false, else the name of the Git working tree around the current directory, else the name of the current directory
 - Completes `--handoff` with the names it would collect, described by their projects, `--profile` with the configured profiles, and `--workspace` with the configured workspaces
+- Refuses clones, as an error before starting, on runtimes that cannot mount a subpath of a volume: Apple container
 
 ### `chelly config list`
 
@@ -63,8 +65,8 @@ Print all current effective configuration values in TOML format.
 
 Print the effective value of a single configuration key.
 
-- `key`: one of `container_cmd`, `config_home`, `workdir`, `init`, `mount_cwd`, `additional_mounts`, `inherit_env`, `env_files`, `handoff_root`, `handoff_ghq_root`, `handoff_session_directory`, or `runtime_options.<runtime>.<subcommand>`
-- For `additional_mounts`, `inherit_env`, `env_files`, and `runtime_options.<runtime>.<subcommand>`, prints values as a comma-separated string
+- `key`: one of `container_cmd`, `config_home`, `workdir`, `init`, `mount_cwd`, `additional_mounts`, `inherit_env`, `env_files`, `handoff_root`, `handoff_volume`, `handoff_ghq_root`, `handoff_always`, or `runtime_options.<runtime>.<subcommand>`
+- For `additional_mounts`, `inherit_env`, `env_files`, `handoff_always`, and `runtime_options.<runtime>.<subcommand>`, prints values as a comma-separated string
 - `profiles` and `workspaces` print the sorted names of the configured profiles and workspaces as a comma-separated string; `set` does not accept them
 
 ### `chelly config set <key> <value>`
@@ -72,7 +74,7 @@ Print the effective value of a single configuration key.
 Write a key-value pair to `config.toml`.
 
 - Creates the config file and its directory if they do not exist
-- For `additional_mounts`, `inherit_env`, `env_files`, and `runtime_options.<runtime>.<subcommand>`, `value` is a comma-separated list
+- For `additional_mounts`, `inherit_env`, `env_files`, `handoff_always`, and `runtime_options.<runtime>.<subcommand>`, `value` is a comma-separated list
 - For `init` and `mount_cwd`, `value` is a boolean (`true`/`false`) and is written as a TOML boolean
 - Environment variable overrides still take precedence when reading back via `list`/`get`
 
@@ -86,11 +88,13 @@ Each handoff has a NAME chosen by the owner and an ID derived from it. The ID is
 - Any other NAME becomes `x-` followed by the lowercase hex of its UTF-8 bytes; such IDs longer than 200 bytes are rejected
 - NAMEs with control characters are rejected
 
-The owner's repository must be below a ghq root (`ghq.root`, default `~/ghq`); its clones live at `<handoff_root>/<ghq path>/<ID>`. The only state is the remote `handoff-<ID>` in the owner's repository: its URL is `<git common dir>/chelly-handoff/<ID>.bundle`, and `remote.handoff-<ID>.chelly-{base,branch,workspace,sent,fetched-base}` record the rest, so a linked worktree reaches the same clone. NAME defaults to the checked out branch.
+The owner's repository must be below a ghq root (`ghq.root`, default `~/ghq`); its clones live in the volume `handoff_volume`, which only containers see, at `<handoff_root>/<ghq path>/<ID>` where they mount it. The owner reaches a clone only through bundles and the scripts below, so the host never runs Git in a clone. The only state is the remote `handoff-<ID>` in the owner's repository: its URL is `<git common dir>/chelly-handoff/<ID>.bundle`, and `remote.handoff-<ID>.chelly-{base,branch,workspace,sent,fetched-base}` record the rest, so a linked worktree reaches the same clone. NAME defaults to the checked out branch.
 
-Everything that touches a clone runs on the agent side as `bash` in the chelly container, with the same image, mounts, `env_files`, and `runtime_options` as `chelly run` from `handoff_root`, and:
+Everything that touches a clone runs on the agent side as `bash` in the chelly container, with the same image, `additional_mounts`, `env_files`, and `runtime_options` as `chelly run`, and:
 
-- with the profile `handoff` instead of `default`: its `run_args` are appended and its `pre_run` commands run once per command in `handoff_root`, before any container starts
+- with `handoff_volume` mounted at `handoff_root`, which is the working directory, and nothing of the current directory mounted
+- with the profile `handoff` instead of `default`: its `run_args` are appended and its `pre_run` commands run once per command in the current directory, before any container starts, seeing `CHELLY_HANDOFF_VOLUME` and an empty `CHELLY_RUN_CLONES`
+- only on runtimes that can mount a subpath of a volume (podman and docker), since `run` mounts the clones that way
 
 - never with `--tty`; stdin is a pipe or empty
 - without `SSH_AUTH_SOCK`, `SSH_AGENT_PID`, and `GIT_{AUTHOR,COMMITTER}_{NAME,EMAIL}`, even when `inherit_env` lists them
@@ -119,7 +123,7 @@ The default output is a table; `--json` prints an array of objects with `repo`, 
 
 #### `chelly handoff create [NAME [COMMIT]] [--pr NUMBER]`
 
-Clone HEAD into a new clone on the current branch (or on a branch named after the ID when HEAD is detached) and record the remote. Initialized submodules are sent at their gitlinks; uninitialized ones are skipped with a warning. With COMMIT, clone that commit without moving HEAD and without sending submodules. Prints the clone path. Fails when the remote exists, when `handoff_root` is not a directory, or outside a ghq root.
+Clone HEAD into a new clone on the current branch (or on a branch named after the ID when HEAD is detached) and record the remote. Initialized submodules are sent at their gitlinks; uninitialized ones are skipped with a warning. With COMMIT, clone that commit without moving HEAD and without sending submodules. Prints the clone path. Fails when the remote exists or outside a ghq root.
 
 With `--pr NUMBER`, for reviewing a pull request: `gh pr view` (with prompts disabled) gives its head commit and URL, `refs/pull/NUMBER/head` is fetched from the repository in that URL, which holds it even for a fork, and the head is cloned as with COMMIT. NAME defaults to `<repository>-pr-NUMBER`, with the repository name from that URL, so that `run --handoff` does not gather pull requests of other repositories with the same number; COMMIT and more than one repository are refused.
 
@@ -190,9 +194,10 @@ Environment variables override config file values.
 | `inherit_env`          | `CHELLY_INHERIT_ENV`           | (empty)                      | Environment variable names inherited from `chelly run` into the container |
 | `env_files`            | `CHELLY_ENV_FILES`             | (empty)                      | Dotenv files passed to the container runtime via `--env-file` (see below) |
 | `runtime_options`      | `CHELLY_RUNTIME_OPTIONS_<RUNTIME>_<SUBCOMMAND>` | (empty)      | Extra arguments for a specific container runtime and subcommand (see below) |
-| `handoff_root`         | `CHELLY_HANDOFF_ROOT`          | `$XDG_DATA_HOME/chelly/handoff` | Root of the agent clones of `chelly handoff`         |
-| `handoff_ghq_root`     | `CHELLY_HANDOFF_GHQ_ROOT`      | `$HOME/ghq`                  | Container directory below which `run --handoff` mounts clones at their ghq path |
-| `handoff_session_directory` | `CHELLY_HANDOFF_SESSION_DIRECTORY` | (empty)            | Directory `run --handoff` starts in; empty keeps the current directory |
+| `handoff_root`         | `CHELLY_HANDOFF_ROOT`          | `/var/lib/chelly/handoff`    | Container directory where the containers of `chelly handoff` mount `handoff_volume` |
+| `handoff_volume`       | `CHELLY_HANDOFF_VOLUME`        | `chelly-handoff`             | Volume that holds the agent clones of `chelly handoff` |
+| `handoff_ghq_root`     | `CHELLY_HANDOFF_GHQ_ROOT`      | `$HOME/ghq`                  | Container directory below which `run` mounts clones at their ghq path |
+| `handoff_always`       | `CHELLY_HANDOFF_ALWAYS`        | (empty)                      | Clones, as `<ghq path>/<ID>` (comma-separated for env var), that every `run` mounts |
 | `profiles`             | (none)                         | (empty)                      | Profiles `run --profile` selects (see below)        |
 | `workspaces`           | (none)                         | (empty)                      | Mount sets `run --workspace` selects (see below)    |
 
