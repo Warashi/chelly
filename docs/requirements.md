@@ -146,7 +146,7 @@ Cherry-pick the fetched range, or only the given COMMITs of it in history order,
 
 #### `chelly handoff update [NAME]`
 
-Reset the clone to the tip of the recorded branch (or HEAD when none is recorded), send changed submodules, record the tip as the new base, and delete the remote's refs. The clone returns to its recorded branch and a branch the agent created is deleted. Fails while the clone has commits not fetched yet or uncommitted changes; prints that it is up to date when the clone is already on that tip and branch.
+Reset the clone to the tip of the recorded branch (or HEAD when none is recorded), send changed submodules (overwriting changes inside them), record the tip as the new base, and delete the remote's refs. The clone returns to its recorded branch and a branch the agent created is deleted. Fails while the clone has commits not fetched yet or uncommitted changes; prints that it is up to date when the clone is already on that tip and branch.
 
 #### `chelly handoff send [NAME [REF...]]`
 

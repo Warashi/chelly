@@ -807,6 +807,37 @@ func TestUpdateSendsTheChangedSubmodules(t *testing.T) {
 	testEnv.requireSubmodulesAt("a", "b")
 }
 
+func TestUpdateReplacesChangesInsideAMovedSubmodule(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.addSubmodules("a")
+	testEnv.create()
+
+	inside := filepath.Join(testEnv.clone(), "a")
+	for name, content := range map[string]string{agentFile: "changed\n", "untracked": "x\n"} {
+		if err := os.WriteFile(filepath.Join(inside, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	testEnv.commit(filepath.Join(testEnv.owner, "a"), map[string]string{"later": "later\n"})
+	testEnv.git(testEnv.owner, "-c", "commit.gpgSign=false", "commit", "-q", "-am", "move a")
+
+	if err := testEnv.handoffs().Update(context.Background(), testName); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+
+	want := testEnv.git(testEnv.owner, "rev-parse", "HEAD:a")
+	if got := testEnv.git(inside, "rev-parse", "HEAD"); got != want {
+		t.Errorf("submodule a at %s, want %s", got, want)
+	}
+
+	if got := testEnv.git(inside, "status", "--porcelain", "--untracked-files=no"); got != "" {
+		t.Errorf("submodule a status = %q, want its commit checked out", got)
+	}
+}
+
 func listedState(t *testing.T, testEnv *env) handoff.State {
 	t.Helper()
 
