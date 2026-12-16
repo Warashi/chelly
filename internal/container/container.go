@@ -46,9 +46,12 @@ type RunConfig struct {
 	Workdir          string
 	Init             bool
 	AdditionalMounts []string
-	InheritEnv       []string
-	EnvFiles         []string
-	ExtraArgs        []string
+	// MountArgs are runtime arguments for mounts other than bind mounts, such
+	// as those of VolumeMountArgs, added after AdditionalMounts.
+	MountArgs  []string
+	InheritEnv []string
+	EnvFiles   []string
+	ExtraArgs  []string
 }
 
 // BuildArgs returns the argument slice for the container build command.
@@ -102,6 +105,8 @@ func RunArgs(cfg RunConfig, workDir string, isTTY bool, userArgs []string, autoM
 	for _, mount := range cfg.AdditionalMounts {
 		args = appendMount(args, seenMounts, mount)
 	}
+
+	args = append(args, cfg.MountArgs...)
 
 	for _, file := range cfg.EnvFiles {
 		args = append(args, "--env-file", file)

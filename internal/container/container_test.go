@@ -79,6 +79,7 @@ func baseRunConfig() RunConfig {
 		Workdir:          testWorkDir,
 		Init:             true,
 		AdditionalMounts: nil,
+		MountArgs:        nil,
 		InheritEnv:       nil,
 		EnvFiles:         nil,
 		ExtraArgs:        nil,
@@ -234,6 +235,29 @@ func TestRunArgs_AdditionalMounts(t *testing.T) {
 		flagVolume, testWorkDirMount,
 		flagVolume, "/host1:/cont1",
 		flagVolume, "/host2:/cont2",
+		flagWorkdir, testWorkDir,
+		container.ImageName,
+		"ls",
+	}
+
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("RunArgs: got %v, want %v", got, want)
+	}
+}
+
+func TestRunArgs_MountArgsFollowTheBindMounts(t *testing.T) {
+	t.Parallel()
+
+	cfg := baseRunConfig()
+	cfg.AdditionalMounts = []string{testHostMount}
+	cfg.MountArgs = []string{"--mount", "type=volume,src=v,dst=/v"}
+
+	got := container.RunArgs(cfg, testWorkDir, false, []string{"ls"})
+	want := []string{
+		cmdRun, flagRM, flagInteractive, flagInit, flagPullNever,
+		flagVolume, testWorkDirMount,
+		flagVolume, testHostMount,
+		"--mount", "type=volume,src=v,dst=/v",
 		flagWorkdir, testWorkDir,
 		container.ImageName,
 		"ls",
@@ -475,6 +499,7 @@ func TestRunArgs_AllOptions(t *testing.T) {
 		Workdir:          testWorkspace,
 		Init:             true,
 		AdditionalMounts: []string{"/home/user/.ssh:/home/user/.ssh"},
+		MountArgs:        nil,
 		InheritEnv:       []string{testInheritEnv},
 		EnvFiles:         []string{testEnvFile},
 		ExtraArgs:        []string{testExtraArg},

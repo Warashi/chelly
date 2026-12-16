@@ -777,6 +777,7 @@ func (a containerAgent) runArgs(userArgs []string) []string {
 		Workdir:          root,
 		Init:             a.cfg.Init,
 		AdditionalMounts: a.cfg.AdditionalMounts,
+		MountArgs:        nil,
 		InheritEnv:       withoutOwnerOnly(a.cfg.InheritEnv, func(name string) string { return name }),
 		EnvFiles:         a.envFiles,
 		ExtraArgs:        a.extraArgs,

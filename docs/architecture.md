@@ -79,6 +79,10 @@ The two facts play different roles: the run option is the guarantee (the runtime
 
 Unit tests inject the command runner (`checkImageWith`) instead of invoking a runtime; `internal/cmd` tests exercise the wiring with a fake `podman` script.
 
+## Volume mounts
+
+`internal/container/volume.go` turns `VolumeMount`s into `--mount type=volume` arguments, which `RunConfig.MountArgs` places after the bind mounts. `--volume` cannot carry a subpath, and the runtimes name it differently, so the option is a table keyed by the `container_cmd` basename: podman's `subpath` and docker's `volume-subpath`. Apple container is not in the table, because it cannot mount a writable named volume in several containers at once. Fields with a comma, quote, or newline are refused, since `--mount` reads its value as CSV.
+
 ## Execution semantics
 
 `build` runs the container runtime as a normal child process. `run` replaces the `chelly` process with the container runtime so runtime behavior is delegated directly to the caller-facing process. `run` sets Cobra's `SilenceUsage` so pre-exec failures print only the error and never write usage text to stdout.

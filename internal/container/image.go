@@ -67,11 +67,18 @@ type runtimePolicy struct {
 	check    imageCheck
 }
 
+// Basenames of the container commands chelly knows.
+const (
+	runtimePodman    = "podman"
+	runtimeDocker    = "docker"
+	runtimeContainer = "container"
+)
+
 // runtimePolicies is keyed by the basename of the container command.
 var runtimePolicies = map[string]runtimePolicy{
-	"podman":    {pullArgs: []string{pullNeverFlag}, check: checkByList},
-	"docker":    {pullArgs: []string{pullNeverFlag}, check: checkByList},
-	"container": {pullArgs: nil, check: checkByInspect},
+	runtimePodman:    {pullArgs: []string{pullNeverFlag}, check: checkByList},
+	runtimeDocker:    {pullArgs: []string{pullNeverFlag}, check: checkByList},
+	runtimeContainer: {pullArgs: nil, check: checkByInspect},
 }
 
 // outputFunc runs a command and returns its stdout; stderr goes to the user.

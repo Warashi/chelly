@@ -159,6 +159,7 @@ func run(ctx context.Context, opts runOptions, args []string, stderr io.Writer) 
 		Workdir:          cfg.Workdir,
 		Init:             cfg.Init,
 		AdditionalMounts: mounts,
+		MountArgs:        nil,
 		InheritEnv:       cfg.InheritEnv,
 		EnvFiles:         envFiles,
 		ExtraArgs:        append(extraArgs, container.ClonesLabelArgs(targets)...),
