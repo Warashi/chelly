@@ -19,11 +19,14 @@ package handoff
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
+	"runtime"
+	"strconv"
+	"sync"
 )
 
 type submodule struct {
@@ -31,9 +34,11 @@ type submodule struct {
 	commit string
 }
 
-// submoduleRefs name the commits of the submodule bundle by their position
-// in the arguments of the submodules script.
-const submoduleRefs = "refs/chelly-handoff/submodule/"
+const (
+	transferRef = "refs/chelly-handoff/transfer"
+	// submoduleArgs are the path, the commit, and the bundle size.
+	submoduleArgs = 3
+)
 
 // collectSubmodules lists the gitlinks of commit that can be sent, before the
 // clone is changed: uninitialized ones are skipped with a warning, and a
@@ -71,9 +76,9 @@ func (h *Handoffs) collectSubmodules(ctx context.Context, owner repo, commit str
 	return subs, nil
 }
 
-// sendSubmodules sends the commits of subs in one bundle and one agent run.
-// The bundle comes from a temporary repository that borrows the objects of
-// every submodule, because a bundle holds the objects of one repository.
+// sendSubmodules sends the commits of subs in one agent run: a bundle of
+// each, created in parallel, is concatenated on stdin, and the agent splits
+// the stream by the sizes in its arguments.
 func (h *Handoffs) sendSubmodules(ctx context.Context, owner repo, rec record, subs []submodule) error {
 	if len(subs) == 0 {
 		return nil
@@ -81,47 +86,73 @@ func (h *Handoffs) sendSubmodules(ctx context.Context, owner repo, rec record, s
 
 	dir, err := os.MkdirTemp("", "chelly-handoff-submodules-*")
 	if err != nil {
-		return fmt.Errorf("creating submodule repository: %w", err)
+		return fmt.Errorf("creating bundle directory: %w", err)
 	}
 
 	defer func() { _ = os.RemoveAll(dir) }()
 
-	staging := repo{dir: dir, toplevel: "", gitDir: ""}
-	if err := staging.run(ctx, nil, io.Discard, "init", "--quiet", "--bare", "--template="); err != nil {
+	bundles, err := bundleSubmodules(ctx, owner, subs, dir)
+	if err != nil {
 		return err
 	}
 
-	var alternates, refs strings.Builder
-
-	args := make([]string, 0, 2*len(subs)) //nolint:mnd // a path and a commit for each
+	args := make([]string, 0, submoduleArgs*len(subs))
+	readers := make([]io.Reader, 0, len(subs))
 
 	for index, sub := range subs {
-		objects, err := owner.in(sub.path).output(ctx, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+		bundle, err := os.Open(bundles[index])
 		if err != nil {
-			return err
+			return fmt.Errorf("opening bundle file: %w", err)
 		}
 
-		_, _ = fmt.Fprintf(&alternates, "%s\n", objects)
-		_, _ = fmt.Fprintf(&refs, "create %s%d %s\n", submoduleRefs, index, sub.commit)
+		defer func() { _ = bundle.Close() }()
 
-		args = append(args, sub.path, sub.commit)
+		info, err := bundle.Stat()
+		if err != nil {
+			return fmt.Errorf("reading bundle file: %w", err)
+		}
+
+		args = append(args, sub.path, sub.commit, strconv.FormatInt(info.Size(), 10))
+		readers = append(readers, bundle)
 	}
 
-	alternatesFile := filepath.Join(dir, "objects", "info", "alternates")
-	if err := os.WriteFile(alternatesFile, []byte(alternates.String()), filePerm); err != nil {
-		return fmt.Errorf("writing alternates: %w", err)
-	}
-
-	if err := staging.run(ctx, strings.NewReader(refs.String()), io.Discard, "update-ref", "--stdin"); err != nil {
-		return err
-	}
-
-	err = withBundle(ctx, staging, []string{"--all"}, func(bundle io.Reader) error {
-		return h.runScript(ctx, "submodules", rec.clone, args, bundle, io.Discard)
-	})
-	if err != nil {
+	if err := h.runScript(ctx, "submodules", rec.clone, args, io.MultiReader(readers...), io.Discard); err != nil {
 		return fmt.Errorf("%w: cannot send submodules to %s: %w", ErrHandoff, rec.clone, err)
 	}
 
 	return nil
+}
+
+// bundleSubmodules writes a bundle of the commit of each submodule into dir,
+// at most one per CPU at a time, through a temporary ref in the submodule,
+// because a bundle needs a ref.
+func bundleSubmodules(ctx context.Context, owner repo, subs []submodule, dir string) ([]string, error) {
+	paths := make([]string, len(subs))
+	errs := make([]error, len(subs))
+	slots := make(chan struct{}, runtime.NumCPU())
+
+	var group sync.WaitGroup
+
+	for index, sub := range subs {
+		paths[index] = filepath.Join(dir, strconv.Itoa(index)+".bundle")
+
+		group.Go(func() {
+			slots <- struct{}{}
+
+			defer func() { <-slots }()
+
+			subRepo := owner.in(sub.path)
+			if errs[index] = subRepo.run(ctx, nil, io.Discard, "update-ref", transferRef, sub.commit); errs[index] != nil {
+				return
+			}
+
+			defer func() { _ = subRepo.run(context.WithoutCancel(ctx), nil, io.Discard, "update-ref", "-d", transferRef) }()
+
+			errs[index] = subRepo.run(ctx, nil, io.Discard, "bundle", "create", "--quiet", paths[index], transferRef)
+		})
+	}
+
+	group.Wait()
+
+	return paths, errors.Join(errs...)
 }
