@@ -45,7 +45,7 @@ func SetBusyWait(t *testing.T, wait time.Duration) {
 	t.Cleanup(func() { busyWait = previous })
 }
 
-// StartSharedAgent starts the agent container chelly tui shares and returns
+// StartSharedAgent starts the agent container handoff agent keeps and returns
 // the environment pointing at it with what ends it.
 func StartSharedAgent(ctx context.Context) ([]string, func(), error) {
 	cfg, err := config.LoadConfig()
@@ -60,6 +60,3 @@ func StartSharedAgent(ctx context.Context) ([]string, func(), error) {
 
 	return agent.Env(), agent.Close, nil
 }
-
-// ErrNoTerminal is returned by tui without a terminal.
-var ErrNoTerminal = errNoTerminal

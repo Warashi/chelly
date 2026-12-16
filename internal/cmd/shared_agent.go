@@ -29,7 +29,6 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -160,37 +159,6 @@ func (s *sharedAgent) waitRunning(ctx context.Context, cfg config.Config, done <
 		case <-time.After(sharedAgentPoll):
 		}
 	}
-}
-
-// screenAgent holds the shared agent of a screen, started on demand, until
-// Close; chelly exiting ends it as well.
-type screenAgent struct {
-	mu    sync.Mutex
-	agent *sharedAgent
-}
-
-// Close ends the shared agent, if one was started.
-func (s *screenAgent) Close() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if s.agent != nil {
-		s.agent.Close()
-	}
-}
-
-func (s *screenAgent) start(ctx context.Context, cfg config.Config) ([]string, error) {
-	agent, err := startSharedAgent(ctx, cfg)
-	if err != nil {
-		return nil, err
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	s.agent = agent
-
-	return agent.Env(), nil
 }
 
 func newHandoffAgentCommand() *cobra.Command {

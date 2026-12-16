@@ -172,21 +172,6 @@ Print the NAME whose ID is ID. Fails for strings that `id` never produces (for e
 
 Start the agent container that the other handoff commands would each start, print `CHELLY_HANDOFF_AGENT_CONTAINER=<container>` on a line, and keep the container until stdin closes. Handoff commands run with that variable set run their scripts in it without the image check, the `pre_run` commands, and a container start of their own; `run` does not use it. Ignores the interrupt signal, so a Ctrl+C typed in the terminal it shares does not end it.
 
-### `chelly tui`
-
-A full-screen view of `handoff list --all` by name, by clone, and of the repositories under the ghq roots of Git's `ghq.root` with their handoffs; tab goes through them. On names and clones, operating with `--repo` for each repository shown, each operation hands the terminal to chelly itself, so whether it applies is left to chelly: `f` fetches, shows `log -p`, and offers to `take`, going on when a repository fails; `l` and `t` start from log and take; `u` updates; `s` sends; `x` asks before `remove`; `r` runs `run --handoff NAME`, or `run` in the clone, with a profile and workspace chosen in a menu. On repositories, starting at the one the screen started in, space marks repositories, `c` creates a name, asked on the terminal, in the marked ones or else the selected one, and `p` creates `<repository>-pr-NUMBER` from a pull request of the selected one; creating can go on to run a session, unless it fails. Until the first move, the first row is selected; the selected row is marked with `>` and shown in reverse video across the width. Fails without a terminal on stdin and stdout.
-
-- The `chelly handoff` commands of the screen run their scripts in one agent container, started before the first list after the image check and the `pre_run` commands of the handoff profile, and ended with the screen; `run` does not use it. When it fails to start, the reason is shown and each command starts its own; a list that fails with it is read again without it, and the commands after that start their own
-- The repositories under the ghq roots are found when their view is first shown, not at the start
-- `/` filters the rows of every view to those with a cell containing the typed text, ignoring case, and the keys work on the rows shown; while typing, keys go into the filter, enter keeps it, and esc, then or later, clears it. Marks of repositories hidden by the filter stay
-
-- The list is read with `--json` from stdout only and reloaded after every operation and on `g`
-- In the clone's repository, without a terminal and with their output shown below the list: `f` fetch, `u` update, `s` send, `x` remove and `X` remove `--force` (both after confirmation); no other operation starts until one ends
-- With the terminal, waiting for Enter afterwards when they fail: `l` log with `-p` in the repository (always waiting for Enter, since a pager exits at once on a short log), `r` run in the clone, `R` `run --handoff NAME`
-- `t` take and `T` take `--force` ask first, naming the branch and repository the commits go onto, and wait for Enter afterwards
-- `p` lists the open pull requests of the repository the view started in, or else of the selected clone's repository, with `gh pr list`; Enter runs `handoff create --pr NUMBER` there
-- Names, branches, titles, and output are drawn without control characters and cut to the terminal width
-
 ## Configuration
 
 Config file: `$XDG_CONFIG_HOME/chelly/config.toml` (default: `$HOME/.config/chelly/config.toml`)
