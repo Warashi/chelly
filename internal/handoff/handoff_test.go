@@ -38,6 +38,14 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 
+	// git commit runs the hooks with GIT_INDEX_FILE set, which would point the
+	// git of the tests at an index of another repository.
+	for _, name := range []string{"GIT_INDEX_FILE", "GIT_DIR", "GIT_WORK_TREE"} {
+		if err := os.Unsetenv(name); err != nil {
+			panic(err)
+		}
+	}
+
 	for name, value := range map[string]string{
 		"HOME":                home,
 		"XDG_CONFIG_HOME":     filepath.Join(home, ".config"),
@@ -695,6 +703,63 @@ func TestListAllFindsClonesAndTheirOwners(t *testing.T) {
 
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("states = %v, want %v", got, want)
+	}
+}
+
+// submoduleEnv creates a handoff of an owner whose submodule sub is
+// initialized, so that create sends it to the clone.
+func submoduleEnv(t *testing.T) *env {
+	t.Helper()
+
+	testEnv := newEnv(t)
+	upstream := filepath.Join(t.TempDir(), "sub")
+	testEnv.git(testEnv.root, "init", "-q", "-b", mainRef, upstream)
+	testEnv.commit(upstream, map[string]string{agentFile: "sub\n"})
+	testEnv.git(testEnv.owner, "-c", "protocol.file.allow=always", "submodule", "add", "-q", upstream, "sub")
+	testEnv.git(testEnv.owner, "-c", "commit.gpgSign=false", "commit", "-q", "-m", "add sub")
+	testEnv.create()
+
+	return testEnv
+}
+
+func listedState(t *testing.T, testEnv *env) handoff.State {
+	t.Helper()
+
+	entries, err := testEnv.handoffs().List(context.Background(), false)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("List = %+v, %v; want one entry", entries, err)
+	}
+
+	return entries[0].State
+}
+
+func TestListLeavesTheInsideOfSubmodulesUninspected(t *testing.T) {
+	t.Parallel()
+
+	testEnv := submoduleEnv(t)
+	sub := filepath.Join(testEnv.clone(), "sub")
+
+	if err := os.WriteFile(filepath.Join(sub, agentFile), []byte("changed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(sub, "untracked"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := listedState(t, testEnv); got != handoff.StateIdle {
+		t.Errorf("state with changes inside the submodule = %s, want %s", got, handoff.StateIdle)
+	}
+}
+
+func TestListReportsAMovedSubmoduleAsDirty(t *testing.T) {
+	t.Parallel()
+
+	testEnv := submoduleEnv(t)
+	testEnv.commit(filepath.Join(testEnv.clone(), "sub"), map[string]string{agentFile: "moved\n"})
+
+	if got := listedState(t, testEnv); got != handoff.StateDirty {
+		t.Errorf("state with the submodule on another commit = %s, want %s", got, handoff.StateDirty)
 	}
 }
 

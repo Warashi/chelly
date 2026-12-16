@@ -109,7 +109,7 @@ List the handoffs of the current repository: those recorded as remotes and those
 | `idle`      | the clone's HEAD is the base                             |
 | `unfetched` | the clone's HEAD is not in the owner's repository        |
 | `fetched`   | the clone's HEAD is in the owner's repository            |
-| `dirty`     | the clone has uncommitted changes                        |
+| `dirty`     | the clone has uncommitted changes, not counting those inside submodules |
 | `missing`   | recorded, but the clone is gone (not shown by `--all`)   |
 | `orphan`    | a clone without a record or without an owner repository |
 

@@ -12,7 +12,10 @@ inspect() {
   clone=$1
   head=$(git -C "$clone" rev-parse --verify --quiet 'HEAD^{commit}') || head=
   branch=$(git -C "$clone" symbolic-ref --quiet --short HEAD) || branch=
-  dirty=$(git -C "$clone" -c core.fsmonitor=false status --porcelain=v1 --untracked-files=all 2>/dev/null | wc -l)
+  # Inspecting every submodule costs a git process each; a submodule moved to
+  # another commit is still counted.
+  dirty=$(git -C "$clone" -c core.fsmonitor=false status --porcelain=v1 --untracked-files=all \
+    --ignore-submodules=dirty 2>/dev/null | wc -l)
   printf '%s\t%s\t%s\t%s\n' "$clone" "$head" "$branch" "$dirty"
 }
 export -f inspect
