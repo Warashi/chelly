@@ -69,7 +69,8 @@ func IsTTY(f *os.File) bool {
 	return term.IsTerminal(int(f.Fd()))
 }
 
-// RunArgs returns the argument slice for the container run command.
+// RunArgs returns the argument slice for the container run command. workDir,
+// unless empty, and autoMounts are mounted at their own paths.
 func RunArgs(cfg RunConfig, workDir string, isTTY bool, userArgs []string, autoMounts ...string) []string {
 	args := []string{"run", "--rm", "--interactive"}
 
@@ -90,7 +91,9 @@ func RunArgs(cfg RunConfig, workDir string, isTTY bool, userArgs []string, autoM
 	args = append(args, cfg.ExtraArgs...)
 
 	seenMounts := map[string]struct{}{}
-	args = appendMount(args, seenMounts, workDir+":"+workDir)
+	if workDir != "" {
+		args = appendMount(args, seenMounts, workDir+":"+workDir)
+	}
 
 	for _, mount := range autoMounts {
 		args = appendMount(args, seenMounts, mount+":"+mount)

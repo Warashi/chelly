@@ -150,3 +150,52 @@ args = ["--pull=always"]
 		t.Errorf("runtime was called: %q", calls)
 	}
 }
+
+func TestRunCommand_WithoutTheCurrentDirectoryMountedNeedsAWorkdir(t *testing.T) {
+	podman, logFile := fakePodman(t, "echo abc123")
+	configHome := t.TempDir()
+	writeConfigFile(t, filepath.Join(configHome, "chelly"), `container_cmd = "`+podman+`"
+mount_cwd = false`)
+
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+
+	if err := runChelly(t); !errors.Is(err, cmd.ErrNoWorkdir) {
+		t.Fatalf("Execute = %v, want %v", err, cmd.ErrNoWorkdir)
+	}
+
+	if calls := readCalls(t, logFile); calls != "" {
+		t.Errorf("runtime was called: %q", calls)
+	}
+}
+
+func TestRunCommand_WithoutTheCurrentDirectoryMountedWorksInWorkdir(t *testing.T) {
+	podman, _ := fakePodman(t, "echo abc123")
+	configHome := t.TempDir()
+	writeConfigFile(t, filepath.Join(configHome, "chelly"), `container_cmd = "`+podman+`"
+mount_cwd = false
+workdir = "/work"
+additional_mounts = ["work:/work"]`)
+
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+	t.Chdir(t.TempDir())
+
+	var got []string
+
+	cmd.SetExecContainer(t, func(_ string, args []string) error {
+		got = args
+
+		return nil
+	})
+
+	if err := runChelly(t); err != nil {
+		t.Fatalf("Execute = %v", err)
+	}
+
+	if mounts := volumes(got); len(mounts) != 1 || mounts[0] != "work:/work" {
+		t.Errorf("mounts = %v, want only work:/work", mounts)
+	}
+
+	if !strings.Contains(strings.Join(got, " "), "--workdir /work") {
+		t.Errorf("args = %v, want the workdir /work", got)
+	}
+}

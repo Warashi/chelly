@@ -47,6 +47,10 @@ const (
 // ErrEmptySessionName is returned when --session-name is empty.
 var ErrEmptySessionName = errors.New("empty session name")
 
+// ErrNoWorkdir is returned when a run that does not mount the current
+// directory has no place to work in.
+var ErrNoWorkdir = errors.New("no working directory: mount_cwd is false and workdir is not set")
+
 // ErrUnknownWorkspace is returned when --workspace names a workspace the configuration lacks.
 var ErrUnknownWorkspace = errors.New("unknown workspace")
 
@@ -115,6 +119,10 @@ func run(ctx context.Context, opts runOptions, args []string, stderr io.Writer) 
 		return err
 	}
 
+	if cfg.Workdir == "" {
+		return ErrNoWorkdir
+	}
+
 	profileName, profile, extraArgs, err := runtimeArgs(cfg, opts)
 	if err != nil {
 		return err
@@ -143,10 +151,7 @@ func run(ctx context.Context, opts runOptions, args []string, stderr io.Writer) 
 		return err
 	}
 
-	autoMounts := []string{}
-	if commonParent, ok := git.LinkedWorktreeCommonParent(currentDir); ok {
-		autoMounts = append(autoMounts, commonParent)
-	}
+	mountedDir, autoMounts := currentDirMounts(cfg, currentDir)
 
 	tty := container.IsTTY(os.Stdin) && container.IsTTY(os.Stdout)
 	containerArgs := container.RunArgs(container.RunConfig{
@@ -157,9 +162,24 @@ func run(ctx context.Context, opts runOptions, args []string, stderr io.Writer) 
 		InheritEnv:       cfg.InheritEnv,
 		EnvFiles:         envFiles,
 		ExtraArgs:        append(extraArgs, container.ClonesLabelArgs(targets)...),
-	}, currentDir, tty, args, autoMounts...)
+	}, mountedDir, tty, args, autoMounts...)
 
 	return execContainer(cfg.ContainerCmd, containerArgs)
+}
+
+// currentDirMounts returns the current directory and the parent of the Git
+// common dir of a linked worktree around it, unless mount_cwd is false.
+func currentDirMounts(cfg config.Config, currentDir string) (string, []string) {
+	if !cfg.MountCwd {
+		return "", nil
+	}
+
+	autoMounts := []string{}
+	if commonParent, ok := git.LinkedWorktreeCommonParent(currentDir); ok {
+		autoMounts = append(autoMounts, commonParent)
+	}
+
+	return currentDir, autoMounts
 }
 
 // runtimeArgs returns --profile, or the default profile when it is not given,

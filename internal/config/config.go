@@ -40,6 +40,7 @@ const (
 	keyInheritEnv       = "inherit_env"
 	keyEnvFiles         = "env_files"
 	keyInit             = "init"
+	keyMountCwd         = "mount_cwd"
 	keyRuntimeOptions   = "runtime_options"
 	keyHandoffRoot      = "handoff_root"
 	keyHandoffGhqRoot   = "handoff_ghq_root"
@@ -97,6 +98,7 @@ type Config struct {
 	ConfigHome       string               `toml:"config_home"`
 	Workdir          string               `toml:"workdir"`
 	Init             bool                 `toml:"init"`
+	MountCwd         bool                 `toml:"mount_cwd"`
 	AdditionalMounts []string             `toml:"additional_mounts"`
 	InheritEnv       []string             `toml:"inherit_env"`
 	EnvFiles         []string             `toml:"env_files"`
@@ -133,6 +135,7 @@ var validConfigKeys = []string{
 	"config_home",
 	"workdir",
 	keyInit,
+	keyMountCwd,
 	keyAdditionalMounts,
 	keyInheritEnv,
 	keyEnvFiles,
@@ -163,6 +166,7 @@ func GetConfigValue(cfg Config, key string) (string, error) {
 		"config_home":       cfg.ConfigHome,
 		"workdir":           cfg.Workdir,
 		keyInit:             strconv.FormatBool(cfg.Init),
+		keyMountCwd:         strconv.FormatBool(cfg.MountCwd),
 		keyAdditionalMounts: strings.Join(cfg.AdditionalMounts, ","),
 		keyInheritEnv:       strings.Join(cfg.InheritEnv, ","),
 		keyEnvFiles:         strings.Join(cfg.EnvFiles, ","),
@@ -241,7 +245,7 @@ func parseConfigValue(key, value string) (any, error) {
 	switch key {
 	case keyAdditionalMounts, keyInheritEnv, keyEnvFiles:
 		return configListValue(value), nil
-	case keyInit:
+	case keyInit, keyMountCwd:
 		b, err := strconv.ParseBool(value)
 		if err != nil {
 			return nil, fmt.Errorf("%w %q for %s", ErrInvalidBool, value, key)
@@ -525,6 +529,7 @@ func LoadConfigFrom(configDir string) (Config, error) {
 	viperInst.SetDefault("container_cmd", DetectContainerCmd())
 	viperInst.SetDefault("config_home", configDir)
 	viperInst.SetDefault(keyInit, true)
+	viperInst.SetDefault(keyMountCwd, true)
 	viperInst.SetDefault("additional_mounts", []string{})
 	viperInst.SetDefault("inherit_env", []string{})
 	viperInst.SetDefault("env_files", []string{})
@@ -555,14 +560,9 @@ func LoadConfigFrom(configDir string) (Config, error) {
 		return Config{}, fmt.Errorf("parsing workspaces: %w", err)
 	}
 
-	workdir := viperInst.GetString("workdir")
-	if workdir == "" {
-		currentDir, err := os.Getwd()
-		if err != nil {
-			return Config{}, fmt.Errorf("getting working directory: %w", err)
-		}
-
-		workdir = currentDir
+	workdir, err := defaultWorkdir(viperInst)
+	if err != nil {
+		return Config{}, err
 	}
 
 	return Config{
@@ -570,6 +570,7 @@ func LoadConfigFrom(configDir string) (Config, error) {
 		ConfigHome:       viperInst.GetString("config_home"),
 		Workdir:          workdir,
 		Init:             viperInst.GetBool(keyInit),
+		MountCwd:         viperInst.GetBool(keyMountCwd),
 		AdditionalMounts: configListValueFrom(viperInst, keyAdditionalMounts),
 		InheritEnv:       configListValueFrom(viperInst, keyInheritEnv),
 		EnvFiles:         configListValueFrom(viperInst, keyEnvFiles),
@@ -580,6 +581,22 @@ func LoadConfigFrom(configDir string) (Config, error) {
 		Profiles:         profiles,
 		Workspaces:       workspaces,
 	}, nil
+}
+
+// defaultWorkdir returns workdir, or else the current directory unless
+// mount_cwd is false: without it mounted, it is no place to work in.
+func defaultWorkdir(viperInst *viper.Viper) (string, error) {
+	workdir := viperInst.GetString("workdir")
+	if workdir != "" || !viperInst.GetBool(keyMountCwd) {
+		return workdir, nil
+	}
+
+	currentDir, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("getting working directory: %w", err)
+	}
+
+	return currentDir, nil
 }
 
 // newViper reads config.toml in configDir, overridden by CHELLY_* variables.

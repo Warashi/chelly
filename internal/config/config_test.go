@@ -66,6 +66,7 @@ func TestFormatConfig_RoundTrip(t *testing.T) {
 		ConfigHome:       testConfigHome,
 		Workdir:          testWorkspace,
 		Init:             false,
+		MountCwd:         false,
 		AdditionalMounts: []string{testMountA},
 		InheritEnv:       []string{testInheritEnv},
 		EnvFiles:         []string{testEnvFile},
@@ -122,6 +123,7 @@ func TestGetConfigValue(t *testing.T) {
 		ConfigHome:       testConfigHome,
 		Workdir:          testWorkspace,
 		Init:             false,
+		MountCwd:         false,
 		AdditionalMounts: []string{testMountA, testMountB},
 		InheritEnv:       []string{testInheritEnv, testInheritEnv2},
 		EnvFiles:         []string{testEnvFile, testEnvFile2},
@@ -181,6 +183,7 @@ func TestGetConfigValue_RuntimeOptionsUnsetReturnsEmpty(t *testing.T) {
 		ConfigHome:       "",
 		Workdir:          "",
 		Init:             false,
+		MountCwd:         false,
 		AdditionalMounts: nil,
 		InheritEnv:       nil,
 		EnvFiles:         nil,
@@ -208,6 +211,7 @@ func TestGetConfigValue_RuntimeOptionsInvalidSubcommand(t *testing.T) {
 		ConfigHome:       "",
 		Workdir:          "",
 		Init:             false,
+		MountCwd:         false,
 		AdditionalMounts: nil,
 		InheritEnv:       nil,
 		EnvFiles:         nil,
@@ -239,6 +243,7 @@ func TestGetConfigValue_UnknownKey(t *testing.T) {
 				ConfigHome:       "",
 				Workdir:          "",
 				Init:             false,
+				MountCwd:         false,
 				AdditionalMounts: nil,
 				InheritEnv:       nil,
 				EnvFiles:         nil,
@@ -584,6 +589,30 @@ func TestLoadConfigFrom_Defaults(t *testing.T) {
 	if !cfg.Init {
 		t.Error("Init: got false, want true")
 	}
+
+	if !cfg.MountCwd {
+		t.Error("MountCwd: got false, want true")
+	}
+}
+
+func TestLoadConfigFrom_WithoutTheCurrentDirectoryMountedHasNoDefaultWorkdir(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeConfigFile(t, dir, "mount_cwd = false\n")
+
+	cfg, err := config.LoadConfigFrom(dir)
+	if err != nil {
+		t.Fatalf("LoadConfigFrom: %v", err)
+	}
+
+	if cfg.MountCwd || cfg.Workdir != "" {
+		t.Errorf("MountCwd, Workdir = %t, %q, want false and empty", cfg.MountCwd, cfg.Workdir)
+	}
+
+	if err := config.SetConfigValue(dir, "mount_cwd", "maybe"); !errors.Is(err, config.ErrInvalidBool) {
+		t.Errorf("set mount_cwd maybe = %v, want %v", err, config.ErrInvalidBool)
+	}
 }
 
 func TestLoadConfigFrom_ConfigFile(t *testing.T) {
@@ -877,6 +906,7 @@ func TestResolveRuntimeArgs(t *testing.T) {
 		ConfigHome:       "",
 		Workdir:          "",
 		Init:             false,
+		MountCwd:         false,
 		AdditionalMounts: nil,
 		InheritEnv:       nil,
 		EnvFiles:         nil,
@@ -902,6 +932,7 @@ func TestResolveRuntimeArgs_UsesContainerCmdBasename(t *testing.T) {
 		ConfigHome:       "",
 		Workdir:          "",
 		Init:             false,
+		MountCwd:         false,
 		AdditionalMounts: nil,
 		InheritEnv:       nil,
 		EnvFiles:         nil,
@@ -926,6 +957,7 @@ func TestResolveRuntimeArgs_IgnoresOtherRuntime(t *testing.T) {
 		ConfigHome:       "",
 		Workdir:          "",
 		Init:             false,
+		MountCwd:         false,
 		AdditionalMounts: nil,
 		InheritEnv:       nil,
 		EnvFiles:         nil,
@@ -948,6 +980,7 @@ func TestResolveRuntimeArgs_EnvVarOverridesConfig(t *testing.T) {
 		ConfigHome:       "",
 		Workdir:          "",
 		Init:             false,
+		MountCwd:         false,
 		AdditionalMounts: nil,
 		InheritEnv:       nil,
 		EnvFiles:         nil,

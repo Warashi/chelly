@@ -244,6 +244,27 @@ func TestRunArgs_AdditionalMounts(t *testing.T) {
 	}
 }
 
+func TestRunArgs_WithoutWorkDirMountsOnlyTheOthers(t *testing.T) {
+	t.Parallel()
+
+	cfg := baseRunConfig()
+	cfg.Workdir = testWorkspace
+	cfg.AdditionalMounts = []string{testHostMount}
+
+	got := container.RunArgs(cfg, "", false, []string{"ls"})
+	want := []string{
+		cmdRun, flagRM, flagInteractive, flagInit, flagPullNever,
+		flagVolume, testHostMount,
+		flagWorkdir, testWorkspace,
+		container.ImageName,
+		"ls",
+	}
+
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("RunArgs: got %v, want %v", got, want)
+	}
+}
+
 func TestRunArgs_AutoMounts(t *testing.T) {
 	t.Parallel()
 

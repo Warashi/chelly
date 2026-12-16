@@ -28,10 +28,10 @@ Run a command inside the chelly container.
   - The check writes nothing to stdout
 - Prints only the error, not the command usage, when `run` fails before starting the container
 - When no command is given, delegates command resolution to the container runtime, preserving the image's `ENTRYPOINT` and `CMD`
-- Mounts the current directory at the same path inside the container
-- When run inside a linked Git worktree, also mounts the parent directory of the Git common dir at the same path inside the container
+- Mounts the current directory at the same path inside the container, unless `mount_cwd` is false
+- When run inside a linked Git worktree, also mounts the parent directory of the Git common dir at the same path inside the container, unless `mount_cwd` is false
 - If Git metadata cannot be resolved, continues without the linked worktree mount
-- Sets the container workdir to the current directory (configurable)
+- Sets the container workdir to the current directory (configurable); with `mount_cwd` false and no `workdir`, fails without starting
 - Inherits configured environment variables from the `chelly run` process into the container
 - Passes configured dotenv files to the container runtime as `--env-file` flags, in configuration order (see `env_files` below)
 - Keeps stdin attached for both terminal and piped protocols; adds `--tty` only when stdin and stdout are TTYs
@@ -63,7 +63,7 @@ Print all current effective configuration values in TOML format.
 
 Print the effective value of a single configuration key.
 
-- `key`: one of `container_cmd`, `config_home`, `workdir`, `init`, `additional_mounts`, `inherit_env`, `env_files`, `handoff_root`, `handoff_ghq_root`, `handoff_session_directory`, or `runtime_options.<runtime>.<subcommand>`
+- `key`: one of `container_cmd`, `config_home`, `workdir`, `init`, `mount_cwd`, `additional_mounts`, `inherit_env`, `env_files`, `handoff_root`, `handoff_ghq_root`, `handoff_session_directory`, or `runtime_options.<runtime>.<subcommand>`
 - For `additional_mounts`, `inherit_env`, `env_files`, and `runtime_options.<runtime>.<subcommand>`, prints values as a comma-separated string
 - `profiles` and `workspaces` print the sorted names of the configured profiles and workspaces as a comma-separated string; `set` does not accept them
 
@@ -73,7 +73,7 @@ Write a key-value pair to `config.toml`.
 
 - Creates the config file and its directory if they do not exist
 - For `additional_mounts`, `inherit_env`, `env_files`, and `runtime_options.<runtime>.<subcommand>`, `value` is a comma-separated list
-- For `init`, `value` is a boolean (`true`/`false`) and is written as a TOML boolean
+- For `init` and `mount_cwd`, `value` is a boolean (`true`/`false`) and is written as a TOML boolean
 - Environment variable overrides still take precedence when reading back via `list`/`get`
 
 ### `chelly handoff`
@@ -183,8 +183,9 @@ Environment variables override config file values.
 |------------------------|--------------------------------|------------------------------|------------------------------------------------------|
 | `container_cmd`        | `CHELLY_CONTAINER_CMD`         | auto-detect                  | Container runtime command (`container`/`podman`/`docker`) |
 | `config_home`          | `CHELLY_CONFIG_HOME`           | `$XDG_CONFIG_HOME/chelly`    | Build context directory                              |
-| `workdir`              | `CHELLY_WORKDIR`               | current directory            | Working directory inside the container               |
+| `workdir`              | `CHELLY_WORKDIR`               | current directory, or none without `mount_cwd` | Working directory inside the container |
 | `init`                 | `CHELLY_INIT`                  | `true`                       | Pass `--init` to `run`                               |
+| `mount_cwd`            | `CHELLY_MOUNT_CWD`             | `true`                       | Mount the current directory and the linked worktree's common parent in `run`; false keeps host paths out, e.g. when the runtime is remote |
 | `additional_mounts`    | `CHELLY_ADDITIONAL_MOUNTS`     | (empty)                      | Additional volume mounts (`host:container` format, comma-separated for env var) |
 | `inherit_env`          | `CHELLY_INHERIT_ENV`           | (empty)                      | Environment variable names inherited from `chelly run` into the container |
 | `env_files`            | `CHELLY_ENV_FILES`             | (empty)                      | Dotenv files passed to the container runtime via `--env-file` (see below) |
