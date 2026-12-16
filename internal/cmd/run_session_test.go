@@ -196,6 +196,11 @@ func TestRunHandoff_MountsTheClonesAfterTheConfigAndWorkspaceMounts(t *testing.T
 		t.Errorf("args = %v, want the session directory and the web network", got.args)
 	}
 
+	label := container.ClonesLabel + `=["` + lib + `"]`
+	if !slices.Contains(got.args, label) {
+		t.Errorf("args = %v, want the label %s", got.args, label)
+	}
+
 	wantHook := profileWeb + "|fix|" + strings.Join(want[1:], ",") + "|" + notes
 	if log := hookLog(t); log != wantHook {
 		t.Errorf("hook saw %q, want %q", log, wantHook)
@@ -317,18 +322,18 @@ func TestRun_InACloneDoesNotStartWhenRunningContainersAreUnknown(t *testing.T) {
 	}
 }
 
-func TestRunHandoff_RefusesClonesAnotherContainerMounts(t *testing.T) {
+func TestRunHandoff_RefusesClonesAnotherContainerWritesTo(t *testing.T) {
 	root, notes := sessionFixture(t, `case "$1" in
 image) echo abc123 ;;
 ps) echo abc ;;
-inspect) printf '%s\n' /nix "$BUSY_CLONE" ;;
+inspect) printf '["%s"]\n' "$BUSY_CLONE" ;;
 *) exit 1 ;;
 esac`)
 	lib := makeClone(t, root, "github.com/acme/lib/fix")
 	app := makeClone(t, root, "github.com/example/app/fix")
 	got := captureExec(t)
 
-	t.Setenv("BUSY_CLONE", app+"/sub")
+	t.Setenv("BUSY_CLONE", app)
 	cmd.SetBusyWait(t, 0)
 
 	err := runChelly(t, argHandoff, "fix", "--profile", profileWeb)

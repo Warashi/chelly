@@ -307,9 +307,9 @@ func TestIsDefaultBranch(t *testing.T) {
 	}
 }
 
-// runningSources reports sources while left is positive and then nothing, like
+// runningClones reports clones while left is positive and then nothing, like
 // a container the runtime removes after a while.
-func runningSources(left int, sources ...string) session.Sources {
+func runningClones(left int, clones ...string) session.InUse {
 	return func(context.Context) ([]string, error) {
 		if left <= 0 {
 			return nil, nil
@@ -317,19 +317,19 @@ func runningSources(left int, sources ...string) session.Sources {
 
 		left--
 
-		return sources, nil
+		return clones, nil
 	}
 }
 
-func TestWaitUntilFree_RefusesClonesAnotherContainerMounts(t *testing.T) {
+func TestWaitUntilFree_RefusesClonesAnotherContainerWritesTo(t *testing.T) {
 	t.Parallel()
 
 	fixt := newFixture(t)
 	lib := fixt.clone(t, "github.com/acme/lib/fix")
 	app := fixt.clone(t, "github.com/example/app/fix")
-	sources := runningSources(1, "/nix", "claude-state", fixt.fixed, fixt.root, app+"/sub")
+	inUse := runningClones(1, fixt.fixed, lib+"/sub", app)
 
-	err := session.WaitUntilFree(t.Context(), sources, []string{lib, app}, 0, time.Millisecond)
+	err := session.WaitUntilFree(t.Context(), inUse, []string{lib, app}, 0, time.Millisecond)
 	if !errors.Is(err, session.ErrBusy) {
 		t.Fatalf("WaitUntilFree = %v, want %v", err, session.ErrBusy)
 	}
@@ -345,7 +345,7 @@ func TestWaitUntilFree_WaitsForTheReplacedContainerToStop(t *testing.T) {
 	fixt := newFixture(t)
 	app := fixt.clone(t, "github.com/example/app/fix")
 
-	err := session.WaitUntilFree(t.Context(), runningSources(2, app), []string{app}, time.Minute, time.Millisecond)
+	err := session.WaitUntilFree(t.Context(), runningClones(2, app), []string{app}, time.Minute, time.Millisecond)
 	if err != nil {
 		t.Errorf("WaitUntilFree = %v, want nil", err)
 	}

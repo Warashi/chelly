@@ -129,7 +129,7 @@ func run(ctx context.Context, opts runOptions, args []string, stderr io.Writer) 
 		return fmt.Errorf("getting working directory: %w", err)
 	}
 
-	mounts, err := startSession(ctx, &cfg, opts, currentDir, stderr)
+	mounts, targets, err := startSession(ctx, &cfg, opts, currentDir, stderr)
 	if err != nil {
 		return err
 	}
@@ -156,7 +156,7 @@ func run(ctx context.Context, opts runOptions, args []string, stderr io.Writer) 
 		AdditionalMounts: mounts,
 		InheritEnv:       cfg.InheritEnv,
 		EnvFiles:         envFiles,
-		ExtraArgs:        extraArgs,
+		ExtraArgs:        append(extraArgs, container.ClonesLabelArgs(targets)...),
 	}, currentDir, tty, args, autoMounts...)
 
 	return execContainer(cfg.ContainerCmd, containerArgs)

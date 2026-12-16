@@ -25,16 +25,16 @@ import (
 	"time"
 )
 
-// ErrBusy is returned when another container still mounts a clone after the wait.
+// ErrBusy is returned when another container still writes to a clone after the wait.
 var ErrBusy = errors.New("clone in use by another container")
 
-// Sources lists the mount sources of the running containers.
-type Sources func(ctx context.Context) ([]string, error)
+// InUse lists the clones the running containers write to.
+type InUse func(ctx context.Context) ([]string, error)
 
-// WaitUntilFree waits up to wait until no running container mounts one of
-// targets or a directory below it. A restarted agent starts before the runtime
-// removes the container it replaces, so a busy clone is retried every interval.
-func WaitUntilFree(ctx context.Context, sources Sources, targets []string, wait, interval time.Duration) error {
+// WaitUntilFree waits up to wait until no running container writes to one of
+// targets. A restarted agent starts before the runtime removes the container
+// it replaces, so a busy clone is retried every interval.
+func WaitUntilFree(ctx context.Context, inUse InUse, targets []string, wait, interval time.Duration) error {
 	if len(targets) == 0 {
 		return nil
 	}
@@ -42,12 +42,12 @@ func WaitUntilFree(ctx context.Context, sources Sources, targets []string, wait,
 	deadline := time.Now().Add(wait)
 
 	for {
-		mounted, err := sources(ctx)
+		used, err := inUse(ctx)
 		if err != nil {
 			return fmt.Errorf("checking clones in use: %w", err)
 		}
 
-		busy := inUse(mounted, targets)
+		busy := busyTargets(used, targets)
 		if len(busy) == 0 {
 			return nil
 		}
@@ -64,20 +64,12 @@ func WaitUntilFree(ctx context.Context, sources Sources, targets []string, wait,
 	}
 }
 
-func inUse(sources, targets []string) []string {
+func busyTargets(used, targets []string) []string {
 	var busy []string
 
-	for _, source := range sources {
-		if !strings.HasPrefix(source, "/") {
-			continue
-		}
-
-		source = resolve(source)
-
-		for _, target := range targets {
-			if source == target || strings.HasPrefix(source, target+"/") {
-				busy = append(busy, target)
-			}
+	for _, target := range targets {
+		if slices.Contains(used, target) {
+			busy = append(busy, target)
 		}
 	}
 

@@ -32,28 +32,28 @@ import (
 )
 
 // startSession returns the additional mounts with those of --handoff after
-// them, and sets the session name.
+// them and the clones the run writes to, and sets the session name.
 func startSession(
 	ctx context.Context, cfg *config.Config, opts runOptions, currentDir string, stderr io.Writer,
-) ([]string, error) {
-	mounts, err := handoffSession(ctx, *cfg, opts, currentDir, stderr)
+) ([]string, []string, error) {
+	mounts, targets, err := handoffSession(ctx, *cfg, opts, currentDir, stderr)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if err := nameSession(cfg, opts, len(mounts) > 0, currentDir); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	return append(slices.Clone(cfg.AdditionalMounts), mounts...), nil
+	return append(slices.Clone(cfg.AdditionalMounts), mounts...), targets, nil
 }
 
-// handoffSession returns the mounts of the handoff name and waits until no
-// other container uses a clone this run writes to: the collected clones and
-// the clone around the working directory.
+// handoffSession returns the mounts of the handoff name and the clones this
+// run writes to, the collected clones and the clone around the working
+// directory, once no other container writes to them.
 func handoffSession(
 	ctx context.Context, cfg config.Config, opts runOptions, currentDir string, stderr io.Writer,
-) ([]string, error) {
+) ([]string, []string, error) {
 	handoffRoot := session.New(cfg.HandoffRoot, cfg.HandoffGhqRoot, cfg.AdditionalMounts)
 	name, collect := opts.handoff, opts.handoffSet
 
@@ -68,7 +68,7 @@ func handoffSession(
 	if collect {
 		var err error
 		if plan, err = handoffRoot.Collect(name); err != nil {
-			return nil, fmt.Errorf("collecting handoff clones: %w", err)
+			return nil, nil, fmt.Errorf("collecting handoff clones: %w", err)
 		}
 
 		for _, clone := range plan.Skipped {
@@ -81,15 +81,15 @@ func handoffSession(
 		targets = append(targets, clone)
 	}
 
-	sources := func(ctx context.Context) ([]string, error) {
-		return container.MountSources(ctx, cfg.ContainerCmd)
+	inUse := func(ctx context.Context) ([]string, error) {
+		return container.ClonesInUse(ctx, cfg.ContainerCmd)
 	}
 
-	if err := session.WaitUntilFree(ctx, sources, targets, busyWait, busyInterval); err != nil {
-		return nil, fmt.Errorf("starting the session: %w", err)
+	if err := session.WaitUntilFree(ctx, inUse, targets, busyWait, busyInterval); err != nil {
+		return nil, nil, fmt.Errorf("starting the session: %w", err)
 	}
 
-	return plan.Mounts, nil
+	return plan.Mounts, targets, nil
 }
 
 // nameSession sets the session name for the container: --session-name, the
