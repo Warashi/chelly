@@ -763,6 +763,33 @@ func TestListReportsAMovedSubmoduleAsDirty(t *testing.T) {
 	}
 }
 
+func TestFetchLeavesTheInsideOfSubmodulesUnchecked(t *testing.T) {
+	t.Parallel()
+
+	testEnv := submoduleEnv(t)
+	testEnv.commit(testEnv.clone(), map[string]string{"top": agentWork})
+
+	if err := os.WriteFile(filepath.Join(testEnv.clone(), "sub", "untracked"), []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := testEnv.handoffs().Fetch(context.Background(), testName); err != nil {
+		t.Errorf("Fetch with changes inside the submodule: %v", err)
+	}
+}
+
+func TestFetchRefusesAMovedSubmodule(t *testing.T) {
+	t.Parallel()
+
+	testEnv := submoduleEnv(t)
+	testEnv.commit(testEnv.clone(), map[string]string{"top": agentWork})
+	testEnv.commit(filepath.Join(testEnv.clone(), "sub"), map[string]string{agentFile: "moved\n"})
+
+	if err := testEnv.handoffs().Fetch(context.Background(), testName); err == nil {
+		t.Error("Fetch with the submodule on another commit succeeded, want a refusal")
+	}
+}
+
 // ownerGitCalls counts the Git commands that list runs in the owner's
 // repository, by putting a git that logs them first on PATH.
 func ownerGitCalls(t *testing.T, testEnv *env, all bool) int {

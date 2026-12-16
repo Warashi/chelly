@@ -95,6 +95,7 @@ Everything that touches a clone runs on the agent side as `bash` in the chelly c
 - without `SSH_AUTH_SOCK`, `SSH_AGENT_PID`, and `GIT_{AUTHOR,COMMITTER}_{NAME,EMAIL}`, even when `inherit_env` lists them
 - with Git ignoring the global and system configuration, and with background maintenance and the untracked cache disabled
 - refusing clone paths outside `<handoff_root>/<ghq path>/<ID>`
+- counting a submodule on another commit as an uncommitted change, but not changes inside submodules, whose work is never collected
 
 #### Working on several handoffs
 
@@ -109,7 +110,7 @@ List the handoffs of the current repository: those recorded as remotes and those
 | `idle`      | the clone's HEAD is the base                             |
 | `unfetched` | the clone's HEAD is not in the owner's repository        |
 | `fetched`   | the clone's HEAD is in the owner's repository            |
-| `dirty`     | the clone has uncommitted changes, not counting those inside submodules |
+| `dirty`     | the clone has uncommitted changes                        |
 | `missing`   | recorded, but the clone is gone (not shown by `--all`)   |
 | `orphan`    | a clone without a record or without an owner repository |
 

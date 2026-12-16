@@ -9,6 +9,9 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=
   GIT_OPTIONAL_LOCKS=0
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false \
   GIT_CONFIG_KEY_1=core.untrackedCache GIT_CONFIG_VALUE_1=false
+# The inside of submodules is not inspected, which would cost a git process
+# for each, because work in them is not collected; a submodule moved to
+# another commit still counts.
 clean() {
-  test -z "$(git -c core.fsmonitor=false status --porcelain=v1 --untracked-files=all "$@")"
+  test -z "$(git -c core.fsmonitor=false status --porcelain=v1 --untracked-files=all --ignore-submodules=dirty "$@")"
 }

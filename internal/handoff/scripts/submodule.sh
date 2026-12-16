@@ -13,4 +13,4 @@ git -C "$path" -c core.hooksPath=/dev/null fetch --quiet --no-tags --recurse-sub
 test "$(git -C "$path" rev-parse --verify 'FETCH_HEAD^{commit}')" = "$commit"
 git -C "$path" -c core.hooksPath=/dev/null switch --quiet --detach "$commit"
 git submodule --quiet absorbgitdirs -- "$path"
-clean -- "$path" || { echo "submodule $path is not clean after checkout" >&2; exit 1; }
+git -C "$path" -c core.fsmonitor=false status --porcelain=v1 --untracked-files=all | wc -l | grep -qx 0 || { echo "submodule $path is not clean after checkout" >&2; exit 1; }
