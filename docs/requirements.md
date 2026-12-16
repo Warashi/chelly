@@ -47,7 +47,7 @@ Run a command inside the chelly container.
   - Clones are the first directories with `.git` below `handoff_root`, found without following symlinks; the ghq path has at least two components
   - A clone of NAME in the project of a `handoff_always` clone is skipped with a warning, unless it is that clone, which is mounted once
   - `main` and `master` name no handoff; they start a run without their clones and a warning
-  - Fails without starting when no clone of NAME exists or NAME is invalid or empty
+  - Fails without starting when no clone of NAME is mounted, every one being skipped or none existing, or NAME is invalid or empty
 - Without a `workdir`, which `mount_cwd` false leaves unset, starts in the first mounted clone, and fails without starting when no clone is mounted
 - Labels the container `io.github.warashi.chelly.clones` with a JSON array of the clones of NAME, as paths below `handoff_root`; the `handoff_always` clones are shared by several sessions and left out
 - Refuses to start while another running container is labeled with a clone the run writes to. Busy clones are rechecked every 0.5 s for 10 s, because a restarted agent starts before the runtime removes its old container. Labeled containers are listed with `ps --quiet --filter label=…` and their labels read with `inspect`; when `ps` fails, the run does not start, and a non-zero `inspect` still counts what it printed, because a container that stops in between makes it fail

@@ -133,9 +133,7 @@ func (w Root) Plan(always []string, name string, collect bool) (Plan, error) {
 		return plan, fmt.Errorf("resolving handoff name: %w", err)
 	}
 
-	w.collect(&plan, handoffID)
-
-	if !plan.Collected {
+	if !w.collect(&plan, handoffID) {
 		return plan, fmt.Errorf("%w named '%s' under %s", ErrNoClone, name, w.root)
 	}
 
@@ -179,8 +177,9 @@ func (w Root) Candidates(prefix string, always []string) []Candidate {
 
 // collect adds the clones of handoffID to plan, which holds only the always
 // mounted ones: one of those is mounted once, and another clone of their
-// projects not at all.
-func (w Root) collect(plan *Plan, handoffID string) {
+// projects not at all. It reports whether the session has a clone of
+// handoffID.
+func (w Root) collect(plan *Plan, handoffID string) bool {
 	fixed := slices.Clone(plan.Clones)
 
 	for _, clone := range w.clones {
@@ -188,17 +187,19 @@ func (w Root) collect(plan *Plan, handoffID string) {
 			continue
 		}
 
-		plan.Collected = true
-
 		switch {
 		case slices.Contains(fixed, clone):
+			plan.Collected = true
 		case slices.ContainsFunc(fixed, func(c Clone) bool { return c.Project == clone.Project }):
 			plan.Skipped = append(plan.Skipped, clone)
 		default:
+			plan.Collected = true
 			plan.Clones = append(plan.Clones, clone)
 			plan.Targets = append(plan.Targets, w.root+"/"+clone.Subpath())
 		}
 	}
+
+	return plan.Collected
 }
 
 func (w Root) always(entry string) (Clone, error) {

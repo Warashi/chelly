@@ -142,6 +142,15 @@ func TestPlan_SkipsTheProjectsOfTheAlwaysMountedClones(t *testing.T) {
 	}
 }
 
+func TestPlan_RefusesAHandoffWhoseClonesAreAllSkipped(t *testing.T) {
+	t.Parallel()
+
+	plan, err := newRoot("github.com/example/notes/fix").Plan([]string{notes}, nameFix, true)
+	if !errors.Is(err, session.ErrNoClone) {
+		t.Errorf("Plan = %+v, %v, want %v", plan, err, session.ErrNoClone)
+	}
+}
+
 func TestPlan_AHandoffOfTheAlwaysMountedCloneMountsItOnce(t *testing.T) {
 	t.Parallel()
 
