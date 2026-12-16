@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 )
 
 // Update replaces the clone with the tip of the recorded branch, or of HEAD
@@ -90,18 +91,13 @@ func (h *Handoffs) moveClone(ctx context.Context, owner repo, rec record, source
 	}
 
 	// The clone's submodules match the base, so only changed gitlinks are sent.
-	for _, sub := range subs {
+	changed := slices.DeleteFunc(subs, func(sub submodule) bool {
 		previous, _ := owner.output(ctx, "rev-parse", "--verify", "--quiet", rec.base+":"+sub.path)
-		if previous == sub.commit {
-			continue
-		}
 
-		if err := h.sendSubmodule(ctx, owner, rec, sub); err != nil {
-			return err
-		}
-	}
+		return previous == sub.commit
+	})
 
-	return nil
+	return h.sendSubmodules(ctx, owner, rec, changed)
 }
 
 func (h *Handoffs) finishUpdate(ctx context.Context, owner repo, rec record, tip string) error {

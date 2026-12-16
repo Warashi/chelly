@@ -23,6 +23,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type submodule struct {
@@ -30,7 +31,9 @@ type submodule struct {
 	commit string
 }
 
-const transferRef = "refs/chelly-handoff/transfer"
+// submoduleRefs name the commits of the submodule bundle by their position
+// in the arguments of the submodules script.
+const submoduleRefs = "refs/chelly-handoff/submodule/"
 
 // collectSubmodules lists the gitlinks of commit that can be sent, before the
 // clone is changed: uninitialized ones are skipped with a warning, and a
@@ -68,21 +71,56 @@ func (h *Handoffs) collectSubmodules(ctx context.Context, owner repo, commit str
 	return subs, nil
 }
 
-// sendSubmodule sends one submodule commit through a temporary ref, because
-// a bundle needs a ref, and checks it out detached in the clone.
-func (h *Handoffs) sendSubmodule(ctx context.Context, owner repo, rec record, sub submodule) error {
-	subRepo := owner.in(sub.path)
-	if err := subRepo.run(ctx, nil, io.Discard, "update-ref", transferRef, sub.commit); err != nil {
+// sendSubmodules sends the commits of subs in one bundle and one agent run.
+// The bundle comes from a temporary repository that borrows the objects of
+// every submodule, because a bundle holds the objects of one repository.
+func (h *Handoffs) sendSubmodules(ctx context.Context, owner repo, rec record, subs []submodule) error {
+	if len(subs) == 0 {
+		return nil
+	}
+
+	dir, err := os.MkdirTemp("", "chelly-handoff-submodules-*")
+	if err != nil {
+		return fmt.Errorf("creating submodule repository: %w", err)
+	}
+
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	staging := repo{dir: dir, toplevel: "", gitDir: ""}
+	if err := staging.run(ctx, nil, io.Discard, "init", "--quiet", "--bare", "--template="); err != nil {
 		return err
 	}
 
-	defer func() { _ = subRepo.run(context.WithoutCancel(ctx), nil, io.Discard, "update-ref", "-d", transferRef) }()
+	var alternates, refs strings.Builder
 
-	err := withBundle(ctx, subRepo, []string{transferRef}, func(bundle io.Reader) error {
-		return h.runScript(ctx, "submodule", rec.clone, []string{sub.path, sub.commit}, bundle, io.Discard)
+	args := make([]string, 0, 2*len(subs)) //nolint:mnd // a path and a commit for each
+
+	for index, sub := range subs {
+		objects, err := owner.in(sub.path).output(ctx, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+		if err != nil {
+			return err
+		}
+
+		_, _ = fmt.Fprintf(&alternates, "%s\n", objects)
+		_, _ = fmt.Fprintf(&refs, "create %s%d %s\n", submoduleRefs, index, sub.commit)
+
+		args = append(args, sub.path, sub.commit)
+	}
+
+	alternatesFile := filepath.Join(dir, "objects", "info", "alternates")
+	if err := os.WriteFile(alternatesFile, []byte(alternates.String()), filePerm); err != nil {
+		return fmt.Errorf("writing alternates: %w", err)
+	}
+
+	if err := staging.run(ctx, strings.NewReader(refs.String()), io.Discard, "update-ref", "--stdin"); err != nil {
+		return err
+	}
+
+	err = withBundle(ctx, staging, []string{"--all"}, func(bundle io.Reader) error {
+		return h.runScript(ctx, "submodules", rec.clone, args, bundle, io.Discard)
 	})
 	if err != nil {
-		return fmt.Errorf("%w: cannot send submodule %s to %s: %w", ErrHandoff, sub.path, rec.clone, err)
+		return fmt.Errorf("%w: cannot send submodules to %s: %w", ErrHandoff, rec.clone, err)
 	}
 
 	return nil

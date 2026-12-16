@@ -33,6 +33,7 @@ const (
 	remotePrefix = "handoff-"
 	bundleDir    = "chelly-handoff"
 	dirPerm      = 0o755
+	filePerm     = 0o600
 	headRef      = "HEAD"
 	gitConfig    = "config"
 )

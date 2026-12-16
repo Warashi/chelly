@@ -63,10 +63,8 @@ func (h *Handoffs) Create(ctx context.Context, name, commit string) error {
 
 	// Submodules are sent after the record exists so that remove can clean
 	// up a create that fails halfway.
-	for _, sub := range subs {
-		if err := h.sendSubmodule(ctx, owner, rec, sub); err != nil {
-			return err
-		}
+	if err := h.sendSubmodules(ctx, owner, rec, subs); err != nil {
+		return err
 	}
 
 	return h.printf("%s\n", rec.clone)

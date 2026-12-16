@@ -27,6 +27,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Warashi/chelly/internal/handoff"
@@ -706,20 +707,104 @@ func TestListAllFindsClonesAndTheirOwners(t *testing.T) {
 	}
 }
 
+// addSubmodules commits initialized submodules at paths to the owner, each
+// with its own repository so that they share no objects.
+func (e *env) addSubmodules(paths ...string) {
+	e.t.Helper()
+
+	for _, path := range paths {
+		upstream := filepath.Join(e.t.TempDir(), path)
+		e.git(e.root, "init", "-q", "-b", mainRef, upstream)
+		e.commit(upstream, map[string]string{agentFile: path + "\n"})
+		e.git(e.owner, "-c", "protocol.file.allow=always", "submodule", "add", "-q", upstream, path)
+	}
+
+	e.git(e.owner, "-c", "commit.gpgSign=false", "commit", "-q", "-m", "add submodules")
+}
+
 // submoduleEnv creates a handoff of an owner whose submodule sub is
 // initialized, so that create sends it to the clone.
 func submoduleEnv(t *testing.T) *env {
 	t.Helper()
 
 	testEnv := newEnv(t)
-	upstream := filepath.Join(t.TempDir(), "sub")
-	testEnv.git(testEnv.root, "init", "-q", "-b", mainRef, upstream)
-	testEnv.commit(upstream, map[string]string{agentFile: "sub\n"})
-	testEnv.git(testEnv.owner, "-c", "protocol.file.allow=always", "submodule", "add", "-q", upstream, "sub")
-	testEnv.git(testEnv.owner, "-c", "commit.gpgSign=false", "commit", "-q", "-m", "add sub")
+	testEnv.addSubmodules("sub")
 	testEnv.create()
 
 	return testEnv
+}
+
+// countingAgent is localAgent counting its runs.
+type countingAgent struct {
+	localAgent
+
+	runs *atomic.Int32
+}
+
+func (a countingAgent) Run(ctx context.Context, script string, args []string, stdin io.Reader, stdout io.Writer) error {
+	a.runs.Add(1)
+
+	return a.localAgent.Run(ctx, script, args, stdin, stdout)
+}
+
+// requireSubmodulesAt fails unless each submodule of the clone is checked out
+// at the gitlink of its HEAD with the Git directory absorbed.
+func (e *env) requireSubmodulesAt(paths ...string) {
+	e.t.Helper()
+
+	for _, path := range paths {
+		want := e.git(e.clone(), "rev-parse", "HEAD:"+path)
+		if got := e.git(filepath.Join(e.clone(), path), "rev-parse", "HEAD"); got != want {
+			e.t.Errorf("submodule %s at %s, want %s", path, got, want)
+		}
+
+		if info, err := os.Stat(filepath.Join(e.clone(), path, ".git")); err != nil || info.IsDir() {
+			e.t.Errorf("submodule %s keeps its Git directory in its work tree", path)
+		}
+	}
+
+	if got := e.git(e.clone(), "status", "--porcelain"); got != "" {
+		e.t.Errorf("clone status = %q, want clean", got)
+	}
+}
+
+func TestCreateSendsEverySubmoduleInOneAgentRun(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	paths := []string{"a", "b", "c"}
+	testEnv.addSubmodules(paths...)
+
+	var runs atomic.Int32
+
+	handoffs := testEnv.handoffs()
+	handoffs.Agent = countingAgent{localAgent: localAgent{root: testEnv.root}, runs: &runs}
+
+	if err := handoffs.Create(context.Background(), testName, ""); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	if got := runs.Load(); got != 2 {
+		t.Errorf("agent runs = %d, want 2: the clone and the submodules", got)
+	}
+
+	testEnv.requireSubmodulesAt(paths...)
+}
+
+func TestUpdateSendsTheChangedSubmodules(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.addSubmodules("a", "b")
+	testEnv.create()
+	testEnv.commit(filepath.Join(testEnv.owner, "a"), map[string]string{agentFile: "a on another commit\n"})
+	testEnv.git(testEnv.owner, "-c", "commit.gpgSign=false", "commit", "-q", "-am", "move a")
+
+	if err := testEnv.handoffs().Update(context.Background(), testName); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+
+	testEnv.requireSubmodulesAt("a", "b")
 }
 
 func listedState(t *testing.T, testEnv *env) handoff.State {
