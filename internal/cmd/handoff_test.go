@@ -17,9 +17,11 @@ limitations under the License.
 package cmd_test
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -323,6 +325,51 @@ func TestHandoffLogAndTake(t *testing.T) {
 
 	if got := gitIn(t, owner, "log", "-1", "--format=%s %cn"); got != "agent work "+ownerName {
 		t.Errorf("owner HEAD = %q, want the taken commit recreated by the owner", got)
+	}
+}
+
+func TestHandoffArchive_WritesTheCloneFilesOfAnotherRepository(t *testing.T) {
+	setHandoffEnv(t)
+
+	root, owner := newHandoffRepo(t)
+	t.Setenv("CHELLY_HANDOFF_ROOT", root)
+	t.Chdir(owner)
+
+	mustHandoff(t, "create", topicName)
+	clone := strings.TrimSpace(mustHandoff(t, "where")) + "/" + topicName
+
+	if err := os.WriteFile(filepath.Join(clone, "agent.txt"), []byte("work\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	gitIn(t, clone, "add", "agent.txt")
+	gitIn(t, clone, "commit", "-q", "-m", "agent work")
+	t.Chdir(t.TempDir())
+
+	if _, err := runHandoff(t, "archive", "--repo", owner); err == nil {
+		t.Error("archive without NAME succeeded")
+	}
+
+	out := mustHandoff(t, "archive", "--repo", owner, topicName, "agent.txt")
+
+	reader := tar.NewReader(strings.NewReader(out))
+
+	header, err := reader.Next()
+	if err != nil {
+		t.Fatalf("reading tar: %v", err)
+	}
+
+	content, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if header.Name != "agent.txt" || string(content) != "work\n" {
+		t.Errorf("archive = %s %q, want agent.txt as committed", header.Name, content)
+	}
+
+	if _, err := reader.Next(); !errors.Is(err, io.EOF) {
+		t.Errorf("archive has more than agent.txt: %v", err)
 	}
 }
 

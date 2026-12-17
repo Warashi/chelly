@@ -44,6 +44,7 @@ func newHandoffCommand() *cobra.Command {
 		newHandoffCreateCommand(),
 		newHandoffFetchCommand(),
 		newHandoffLogCommand(),
+		newHandoffArchiveCommand(),
 		newHandoffTakeCommand(),
 		newHandoffUpdateCommand(),
 		newHandoffSendCommand(),
@@ -385,6 +386,29 @@ func splitLogArgs(cobraCmd *cobra.Command, args []string) ([]string, []string) {
 	}
 
 	return args[:1], logArgs
+}
+
+func newHandoffArchiveCommand() *cobra.Command {
+	var dir string
+
+	archiveCmd := &cobra.Command{
+		Use:          "archive [--repo DIR] NAME [PATH...]",
+		Short:        "Write the committed files of the clone's HEAD as a tar to stdout",
+		Args:         cobra.MinimumNArgs(1),
+		SilenceUsage: true,
+		RunE: func(cobraCmd *cobra.Command, args []string) error {
+			handoffs, err := newHandoffs(cobraCmd, dir, true)
+			if err != nil {
+				return err
+			}
+
+			return handoffs.Archive(cobraCmd.Context(), args[0], args[1:])
+		},
+	}
+
+	archiveCmd.Flags().StringVar(&dir, "repo", "", "work in this repository instead")
+
+	return archiveCmd
 }
 
 func newHandoffTakeCommand() *cobra.Command {

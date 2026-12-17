@@ -140,6 +140,10 @@ Collect the commits between the base and the clone's HEAD, whichever branch the 
 
 Run `git log` on the fetched range, from `chelly-fetched-base` to the fetched ref, with the arguments after NAME (flags included, an optional `--` before them dropped) and the terminal, pager, and colors of the owner, so `--repo` and `--every-repo` go before NAME. Only `--every-repo` starts the agent, to find the repositories; each repository gets its own `git log`.
 
+#### `chelly handoff archive [--repo DIR] NAME [PATH...]`
+
+Write the regular files of the clone's HEAD below the PATHs (every file without PATHs) to stdout as a tar, without fetching or touching the owner's repository, e.g. for a monitor that reads what the agent committed. Files are read from Git objects as committed: uncommitted changes, symlinks, and submodules are left out, and no filter or attribute of the clone applies. Fails without the handoff's remote or clone.
+
 #### `chelly handoff take [NAME [COMMIT...]] [--force] [--no-update]`
 
 Cherry-pick the fetched range, or only the given COMMITs of it in history order, onto HEAD without fast-forwarding, so the commits are recreated with the owner's Git configuration, including signing. Commits the agent made empty are kept, and commits that become empty, such as ones taken before, are skipped.
