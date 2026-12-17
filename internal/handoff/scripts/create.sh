@@ -1,7 +1,6 @@
 umask 0027
 base=$1 branch=$2
-# An empty directory is accepted: chelly run creates bind mount sources.
-if [ -L "$clone" ] || { [ -e "$clone" ] && [ -n "$(ls -A -- "$clone")" ]; }; then
+if [ -L "$clone" ] || [ -e "$clone" ]; then
   echo "clone already exists: $clone" >&2
   exit 1
 fi

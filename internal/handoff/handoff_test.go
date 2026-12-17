@@ -219,6 +219,21 @@ func TestCreateClonesHEADAndRecordsTheRemote(t *testing.T) {
 	}
 }
 
+func TestCreateRefusesAnExistingEmptyDirectory(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+
+	if err := os.MkdirAll(testEnv.clone(), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	err := testEnv.handoffs().Create(context.Background(), testName, "")
+	if err == nil || !strings.Contains(err.Error(), "clone already exists") {
+		t.Errorf("Create error = %v, want the clone refused as existing", err)
+	}
+}
+
 func TestCreateFromCommitLeavesHEADAlone(t *testing.T) {
 	t.Parallel()
 
