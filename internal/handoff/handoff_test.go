@@ -1307,3 +1307,65 @@ func TestAgentScriptsRefuseAClonePathOutsideTheHandoffRoot(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateSkipsAnUninitializedSubmodule(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.addSubmodules("sub")
+	testEnv.git(testEnv.owner, "submodule", "deinit", "-q", "-f", "sub")
+
+	var warnings bytes.Buffer
+
+	handoffs := testEnv.handoffs()
+	handoffs.Err = &warnings
+
+	if err := handoffs.Create(context.Background(), testName, ""); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	if !strings.Contains(warnings.String(), "submodule sub is not initialized") {
+		t.Errorf("warnings = %q, want the skipped submodule named", warnings.String())
+	}
+
+	if entries, err := os.ReadDir(filepath.Join(testEnv.clone(), "sub")); err != nil || len(entries) != 0 {
+		t.Errorf("submodule directory of the clone = %v, %v; want it empty", entries, err)
+	}
+}
+
+func TestCreateRefusesASubmoduleCommitTheOwnerLacks(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.addSubmodules("sub")
+	testEnv.git(testEnv.owner, "update-index", "--cacheinfo", "160000,"+strings.Repeat("0", 39)+"1,sub")
+	testEnv.git(testEnv.owner, "-c", "commit.gpgSign=false", "commit", "-q", "-m", "dangling gitlink")
+
+	err := testEnv.handoffs().Create(context.Background(), testName, "")
+	if !errors.Is(err, handoff.ErrHandoff) || !strings.Contains(err.Error(), "git submodule update") {
+		t.Errorf("Create error = %v, want the missing submodule commit refused", err)
+	}
+
+	if _, err := os.Stat(testEnv.clone()); !os.IsNotExist(err) {
+		t.Errorf("clone was created: %v", err)
+	}
+
+	if got := testEnv.git(testEnv.owner, "remote"); got != "" {
+		t.Errorf("remotes = %q, want none", got)
+	}
+}
+
+func TestCreateFromCommitSendsNoSubmodules(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.addSubmodules("sub")
+
+	if err := testEnv.handoffs().Create(context.Background(), testName, "HEAD"); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	if entries, err := os.ReadDir(filepath.Join(testEnv.clone(), "sub")); err != nil || len(entries) != 0 {
+		t.Errorf("submodule directory of the clone = %v, %v; want it empty", entries, err)
+	}
+}
