@@ -1178,3 +1178,32 @@ func TestSendRefusesRefsThatAreNotOwnerBranches(t *testing.T) {
 		t.Errorf("upstream refs = %q, want none", refs)
 	}
 }
+
+func TestUpdateReturnsToTheRecordedBranchWhenTheTipIsUnchanged(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	base := testEnv.git(testEnv.owner, "rev-parse", "HEAD")
+	testEnv.createOnBranch()
+	testEnv.git(testEnv.clone(), "switch", "-q", "-c", "feat/idle")
+
+	for _, want := range []string{"updated", "up to date"} {
+		testEnv.out.Reset()
+
+		if err := testEnv.handoffs().Update(context.Background(), testName); err != nil {
+			t.Fatalf("Update: %v", err)
+		}
+
+		if !strings.Contains(testEnv.out.String(), want) {
+			t.Errorf("output = %q, want %q", testEnv.out.String(), want)
+		}
+	}
+
+	if got := testEnv.git(testEnv.clone(), "rev-parse", "HEAD"); got != base {
+		t.Errorf("clone HEAD = %s, want the base %s", got, base)
+	}
+
+	if got := testEnv.git(testEnv.clone(), "branch", "--format=%(refname:short)"); got != testName {
+		t.Errorf("clone branches = %q, want only %s", got, testName)
+	}
+}
