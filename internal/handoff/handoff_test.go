@@ -1230,3 +1230,43 @@ func TestUpdateAndRemoveRefuseUncommittedChanges(t *testing.T) {
 		t.Errorf("the uncommitted file did not survive: %v", err)
 	}
 }
+
+func TestRemoveClearsTheRecordOfACloneThatIsGone(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.createOnBranch()
+	testEnv.commit(testEnv.clone(), map[string]string{agentFile: agentWork})
+
+	if err := os.RemoveAll(testEnv.clone()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := testEnv.handoffs().Remove(context.Background(), testName, false); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+
+	if got := testEnv.git(testEnv.owner, "remote"); got != "" {
+		t.Errorf("remotes = %q, want none", got)
+	}
+}
+
+func TestARemoteNotMadeByCreateIsRefusedByFetchAndClearedByRemove(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.git(testEnv.owner, "remote", "add", remote, "/nonexistent")
+
+	err := testEnv.handoffs().Fetch(context.Background(), testName)
+	if !errors.Is(err, handoff.ErrHandoff) || !strings.Contains(err.Error(), "not created by chelly handoff") {
+		t.Errorf("Fetch error = %v, want the remote refused", err)
+	}
+
+	if err := testEnv.handoffs().Remove(context.Background(), testName, false); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+
+	if got := testEnv.git(testEnv.owner, "remote"); got != "" {
+		t.Errorf("remotes = %q, want none", got)
+	}
+}
