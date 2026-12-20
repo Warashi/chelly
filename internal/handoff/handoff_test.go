@@ -1110,3 +1110,35 @@ func TestFetchRefusesWithoutCommitsOnWhatWasSent(t *testing.T) {
 		t.Errorf("Fetch error = %v, want the owner's own commit refused as agent work", err)
 	}
 }
+
+func (e *env) writeInClone(name, content string) {
+	e.t.Helper()
+
+	if err := os.WriteFile(filepath.Join(e.clone(), name), []byte(content), 0o600); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func TestFetchRefusesACloneWithoutCommitsOrWithUncommittedChanges(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.createOnBranch()
+
+	err := testEnv.handoffs().Fetch(context.Background(), testName)
+	if err == nil || !strings.Contains(err.Error(), "no commits") {
+		t.Errorf("Fetch of an untouched clone error = %v, want no commits reported", err)
+	}
+
+	testEnv.commit(testEnv.clone(), map[string]string{agentFile: agentWork})
+	testEnv.writeInClone(agentFile, "edited\n")
+
+	err = testEnv.handoffs().Fetch(context.Background(), testName)
+	if err == nil || !strings.Contains(err.Error(), "not clean") {
+		t.Errorf("Fetch with an uncommitted change error = %v, want the clone refused as not clean", err)
+	}
+
+	if refs := testEnv.git(testEnv.owner, "for-each-ref", "refs/remotes/"+remote+"/"); refs != "" {
+		t.Errorf("remote refs = %q, want nothing fetched", refs)
+	}
+}
