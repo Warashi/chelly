@@ -1142,3 +1142,39 @@ func TestFetchRefusesACloneWithoutCommitsOrWithUncommittedChanges(t *testing.T) 
 		t.Errorf("remote refs = %q, want nothing fetched", refs)
 	}
 }
+
+func TestSendOfACommitTheCloneHasNeedsNoBundle(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	base := testEnv.git(testEnv.owner, "rev-parse", "HEAD")
+	testEnv.createOnBranch()
+	testEnv.send()
+
+	if got := testEnv.git(testEnv.clone(), "rev-parse", "upstream/"+testName); got != base {
+		t.Errorf("upstream = %s, want the base %s", got, base)
+	}
+}
+
+func TestSendRefusesRefsThatAreNotOwnerBranches(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.createOnBranch()
+	testEnv.git(testEnv.owner, "tag", "v1")
+
+	for _, ref := range []string{"v1", "nonexistent"} {
+		err := testEnv.handoffs().Send(context.Background(), testName, []string{ref})
+		if !errors.Is(err, handoff.ErrHandoff) {
+			t.Errorf("Send %s error = %v, want ErrHandoff", ref, err)
+		}
+	}
+
+	if config := testEnv.git(testEnv.owner, "config", "--list"); strings.Contains(config, "chelly-sent") {
+		t.Errorf("config = %q, want nothing recorded as sent", config)
+	}
+
+	if refs := testEnv.git(testEnv.clone(), "for-each-ref", "refs/remotes/upstream/"); refs != "" {
+		t.Errorf("upstream refs = %q, want none", refs)
+	}
+}
