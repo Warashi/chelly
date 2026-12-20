@@ -1404,3 +1404,62 @@ func TestCreateWithoutANameNeedsABranch(t *testing.T) {
 		t.Errorf("handoff root = %v, %v; want it empty", entries, err)
 	}
 }
+
+func TestFetchOfADetachedCloneUsesTheRecordedBranch(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.createOnBranch()
+	testEnv.git(testEnv.clone(), "switch", "-q", "--detach")
+	tip := testEnv.commit(testEnv.clone(), map[string]string{agentFile: agentWork})
+
+	if err := testEnv.handoffs().Fetch(context.Background(), testName); err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+
+	if got := testEnv.git(testEnv.owner, "rev-parse", remote+"/"+testName); got != tip {
+		t.Errorf("fetched tip = %s, want %s", got, tip)
+	}
+}
+
+func TestHandoffOfADetachedWorktreeFollowsItsHEAD(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	worktree := filepath.Join(t.TempDir(), "worktree")
+	testEnv.git(testEnv.owner, "worktree", "add", "-q", "--detach", worktree)
+
+	handoffs := testEnv.handoffs()
+	handoffs.Dir = worktree
+
+	if err := handoffs.Create(context.Background(), testName, ""); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	if got := testEnv.git(testEnv.clone(), "symbolic-ref", "--short", "HEAD"); got != testName {
+		t.Errorf("clone branch = %s, want the handoff name %s", got, testName)
+	}
+
+	if config := testEnv.git(testEnv.owner, "config", "--list"); strings.Contains(config, "chelly-branch") {
+		t.Errorf("config = %q, want no branch recorded", config)
+	}
+
+	sent := testEnv.commit(worktree, map[string]string{ownerFile: ownerWork})
+	testEnv.commit(testEnv.owner, map[string]string{"elsewhere.txt": ownerWork})
+
+	if err := handoffs.Send(context.Background(), testName, nil); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	if got := testEnv.git(testEnv.clone(), "rev-parse", "upstream/"+testName); got != sent {
+		t.Errorf("upstream = %s, want the worktree HEAD %s", got, sent)
+	}
+
+	if err := handoffs.Update(context.Background(), testName); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+
+	if got := testEnv.git(testEnv.clone(), "rev-parse", "HEAD"); got != sent {
+		t.Errorf("clone HEAD = %s, want the worktree HEAD %s", got, sent)
+	}
+}
