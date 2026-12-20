@@ -1011,3 +1011,102 @@ func TestClonesListsTheClonesBelowTheRootWithoutTheirInsides(t *testing.T) {
 		t.Errorf("Clones = %q, want %q", got, want)
 	}
 }
+
+// ownerFile is what the owner commits to move ahead of the clone.
+const ownerFile = "owner-file.txt"
+
+func (e *env) send(refs ...string) {
+	e.t.Helper()
+
+	if err := e.handoffs().Send(context.Background(), testName, refs); err != nil {
+		e.t.Fatalf("Send %v: %v", refs, err)
+	}
+}
+
+func (e *env) fetchedBase() string {
+	e.t.Helper()
+
+	return e.git(e.owner, "config", "remote."+remote+".chelly-fetched-base")
+}
+
+func TestFetchChecksFromTheNearestSentCommit(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.createOnBranch()
+
+	older := testEnv.commit(testEnv.owner, map[string]string{"older.txt": ownerWork})
+	testEnv.git(testEnv.owner, "branch", "older")
+	newer := testEnv.commit(testEnv.owner, map[string]string{"newer.txt": ownerWork})
+
+	// The nearest one is sent first, so it is neither the first nor the last
+	// candidate.
+	testEnv.send(testName)
+	testEnv.send("older")
+
+	for _, sent := range []string{newer, older} {
+		testEnv.git(testEnv.clone(), "reset", "-q", "--hard", sent)
+		testEnv.commit(testEnv.clone(), map[string]string{agentFile: sent})
+
+		if err := testEnv.handoffs().Fetch(context.Background(), testName); err != nil {
+			t.Fatalf("Fetch on top of %s: %v", sent, err)
+		}
+
+		if got := testEnv.fetchedBase(); got != sent {
+			t.Errorf("chelly-fetched-base = %s, want the sent commit %s below the agent HEAD", got, sent)
+		}
+	}
+}
+
+func TestFetchChecksFromTheBaseWhenTheAgentMovesUpstream(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	base := testEnv.git(testEnv.owner, "rev-parse", "HEAD")
+	testEnv.createOnBranch()
+	testEnv.commit(testEnv.owner, map[string]string{ownerFile: ownerWork})
+	testEnv.send()
+
+	// upstream is a ref of the clone, which the agent can point anywhere.
+	testEnv.commit(testEnv.clone(), map[string]string{"leak.log": "x"})
+	testEnv.git(testEnv.clone(), "update-ref", "refs/remotes/upstream/"+testName, "HEAD")
+	testEnv.commit(testEnv.clone(), map[string]string{agentFile: agentWork})
+
+	err := testEnv.handoffs().Fetch(context.Background(), testName)
+	if !errors.Is(err, handoff.ErrIgnoredAdditions) || !strings.Contains(testEnv.out.String(), "leak.log") {
+		t.Errorf("Fetch error = %v, output %q; want the commit below the moved upstream checked", err, testEnv.out.String())
+	}
+
+	if got := testEnv.fetchedBase(); got != base {
+		t.Errorf("chelly-fetched-base = %s, want the base %s", got, base)
+	}
+}
+
+func TestFetchRefusesAnAgentHEADOnNothingTheOwnerSent(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.createOnBranch()
+	testEnv.git(testEnv.clone(), "switch", "-q", "--orphan", "unrelated")
+	testEnv.commit(testEnv.clone(), map[string]string{agentFile: agentWork})
+
+	err := testEnv.handoffs().Fetch(context.Background(), testName)
+	if !errors.Is(err, handoff.ErrHandoff) || !strings.Contains(err.Error(), "neither the base nor what was sent") {
+		t.Errorf("Fetch error = %v, want a history unrelated to the base refused", err)
+	}
+}
+
+func TestFetchRefusesWithoutCommitsOnWhatWasSent(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.createOnBranch()
+	testEnv.commit(testEnv.owner, map[string]string{ownerFile: ownerWork})
+	testEnv.send()
+	testEnv.git(testEnv.clone(), "reset", "-q", "--hard", "upstream/"+testName)
+
+	err := testEnv.handoffs().Fetch(context.Background(), testName)
+	if !errors.Is(err, handoff.ErrHandoff) || !strings.Contains(err.Error(), "no commits") {
+		t.Errorf("Fetch error = %v, want the owner's own commit refused as agent work", err)
+	}
+}
