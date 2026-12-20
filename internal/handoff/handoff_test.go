@@ -1207,3 +1207,26 @@ func TestUpdateReturnsToTheRecordedBranchWhenTheTipIsUnchanged(t *testing.T) {
 		t.Errorf("clone branches = %q, want only %s", got, testName)
 	}
 }
+
+func TestUpdateAndRemoveRefuseUncommittedChanges(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.createOnBranch()
+	testEnv.commit(testEnv.owner, map[string]string{ownerFile: ownerWork})
+	testEnv.writeInClone("scratch", "x\n")
+
+	err := testEnv.handoffs().Update(context.Background(), testName)
+	if !errors.Is(err, handoff.ErrHandoff) || !strings.Contains(err.Error(), "uncommitted") {
+		t.Errorf("Update error = %v, want the uncommitted change refused", err)
+	}
+
+	err = testEnv.handoffs().Remove(context.Background(), testName, false)
+	if !errors.Is(err, handoff.ErrHandoff) || !strings.Contains(err.Error(), "uncommitted") {
+		t.Errorf("Remove error = %v, want the uncommitted change refused", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(testEnv.clone(), "scratch")); err != nil {
+		t.Errorf("the uncommitted file did not survive: %v", err)
+	}
+}
