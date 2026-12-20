@@ -1520,3 +1520,45 @@ func TestAgentScriptsStartNoBackgroundMaintenance(t *testing.T) {
 		}
 	}
 }
+
+func (e *env) commitGitlinks(message string) {
+	e.t.Helper()
+	e.git(e.owner, "-c", "commit.gpgSign=false", "commit", "-q", "-am", message)
+}
+
+func TestUpdateSendsASubmoduleAddedSinceTheBase(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.addSubmodules("a")
+	testEnv.create()
+	testEnv.addSubmodules("b")
+
+	if err := testEnv.handoffs().Update(context.Background(), testName); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+
+	testEnv.requireSubmodulesAt("a", "b")
+}
+
+func TestUpdateDoesNotFetchSubmodulesFromTheirRemotes(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.addSubmodules("a")
+	testEnv.create()
+
+	// The URL the owner cloned the submodule from is of no use to the agent.
+	testEnv.git(testEnv.clone(), "config", "submodule.a.url", filepath.Join(t.TempDir(), "unreachable"))
+	testEnv.git(filepath.Join(testEnv.clone(), "a"), "remote", "add", "origin", filepath.Join(t.TempDir(), "unreachable"))
+	testEnv.git(testEnv.clone(), "config", "fetch.recurseSubmodules", "true")
+
+	testEnv.commit(filepath.Join(testEnv.owner, "a"), map[string]string{agentFile: "a on a later commit\n"})
+	testEnv.commitGitlinks("move a")
+
+	if err := testEnv.handoffs().Update(context.Background(), testName); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+
+	testEnv.requireSubmodulesAt("a")
+}
