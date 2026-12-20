@@ -1562,3 +1562,41 @@ func TestUpdateDoesNotFetchSubmodulesFromTheirRemotes(t *testing.T) {
 
 	testEnv.requireSubmodulesAt("a")
 }
+
+// failingAgent is localAgent failing the scripts that contain a marker.
+type failingAgent struct {
+	localAgent
+
+	marker string
+}
+
+var errAgentFailed = errors.New("agent failed")
+
+func (a failingAgent) Run(ctx context.Context, script string, args []string, stdin io.Reader, stdout io.Writer) error {
+	if strings.Contains(script, a.marker) {
+		return errAgentFailed
+	}
+
+	return a.localAgent.Run(ctx, script, args, stdin, stdout)
+}
+
+func TestCreateThatFailsAtTheSubmodulesIsClearedByRemove(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.addSubmodules("sub")
+
+	failing := testEnv.handoffs()
+	failing.Agent = failingAgent{localAgent: localAgent{root: testEnv.root}, marker: "absorbgitdirs"}
+
+	if err := failing.Create(context.Background(), testName, ""); !errors.Is(err, errAgentFailed) {
+		t.Fatalf("Create error = %v, want the failure of the submodules", err)
+	}
+
+	if err := testEnv.handoffs().Remove(context.Background(), testName, false); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+
+	testEnv.create()
+	testEnv.requireSubmodulesAt("sub")
+}
