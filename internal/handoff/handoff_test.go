@@ -1369,3 +1369,38 @@ func TestCreateFromCommitSendsNoSubmodules(t *testing.T) {
 		t.Errorf("submodule directory of the clone = %v, %v; want it empty", entries, err)
 	}
 }
+
+func TestCreateRefusesAnUnknownCommit(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+
+	err := testEnv.handoffs().Create(context.Background(), testName, strings.Repeat("0", 40))
+	if !errors.Is(err, handoff.ErrHandoff) {
+		t.Errorf("Create error = %v, want ErrHandoff", err)
+	}
+
+	if _, err := os.Stat(testEnv.clone()); !os.IsNotExist(err) {
+		t.Errorf("clone was created: %v", err)
+	}
+
+	if got := testEnv.git(testEnv.owner, "remote"); got != "" {
+		t.Errorf("remotes = %q, want none", got)
+	}
+}
+
+func TestCreateWithoutANameNeedsABranch(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.git(testEnv.owner, "switch", "-q", "--detach")
+
+	err := testEnv.handoffs().Create(context.Background(), "", "")
+	if !errors.Is(err, handoff.ErrHandoff) || !strings.Contains(err.Error(), "NAME") {
+		t.Errorf("Create error = %v, want a name asked for", err)
+	}
+
+	if entries, err := os.ReadDir(testEnv.root); err != nil || len(entries) != 0 {
+		t.Errorf("handoff root = %v, %v; want it empty", entries, err)
+	}
+}
