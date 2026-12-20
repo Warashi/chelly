@@ -1463,3 +1463,60 @@ func TestHandoffOfADetachedWorktreeFollowsItsHEAD(t *testing.T) {
 		t.Errorf("clone HEAD = %s, want the worktree HEAD %s", got, sent)
 	}
 }
+
+// tracingAgent is localAgent whose Git logs the commands it starts to trace.
+type tracingAgent struct {
+	localAgent
+
+	trace string
+}
+
+func (a tracingAgent) Run(ctx context.Context, script string, args []string, stdin io.Reader, stdout io.Writer) error {
+	return a.localAgent.Run(ctx, "export GIT_TRACE2_EVENT='"+a.trace+"'\n"+script, args, stdin, stdout)
+}
+
+func TestAgentScriptsStartNoBackgroundMaintenance(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.addSubmodules("sub")
+	testEnv.git(testEnv.owner, "switch", "-q", "-c", testName)
+
+	handoffs := testEnv.handoffs()
+	trace := filepath.Join(t.TempDir(), "trace")
+	handoffs.Agent = tracingAgent{localAgent: localAgent{root: testEnv.root}, trace: trace}
+	ctx := context.Background()
+
+	if err := handoffs.Create(ctx, testName, ""); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	testEnv.commit(testEnv.clone(), map[string]string{agentFile: agentWork})
+
+	if err := handoffs.Fetch(ctx, testName); err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+
+	testEnv.git(testEnv.owner, "merge", "-q", "--ff-only", remote+"/"+testName)
+	testEnv.commit(filepath.Join(testEnv.owner, "sub"), map[string]string{agentFile: "bumped\n"})
+	testEnv.git(testEnv.owner, "-c", "commit.gpgSign=false", "commit", "-q", "-am", "move sub")
+
+	if err := handoffs.Update(ctx, testName); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+
+	events, err := os.ReadFile(trace) //nolint:gosec // a file of the test
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !bytes.Contains(events, []byte(`"fetch"`)) {
+		t.Fatalf("trace has no fetch, so it would not show maintenance either:\n%s", events)
+	}
+
+	for line := range bytes.SplitSeq(events, []byte("\n")) {
+		if bytes.Contains(line, []byte(`"event":"start"`)) && bytes.Contains(line, []byte(`"maintenance"`)) {
+			t.Errorf("agent script started maintenance: %s", line)
+		}
+	}
+}
