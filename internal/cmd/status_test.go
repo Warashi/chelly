@@ -121,3 +121,33 @@ func TestBuild_ReportsTheErrorOfAFailedBuild(t *testing.T) {
 		t.Errorf("reports = %q, want %q", got, want)
 	}
 }
+
+//nolint:paralleltest // twoRepoTopic sets the environment
+func TestHandoff_ReportsHowManyTargetsAreDone(t *testing.T) {
+	twoRepoTopic(t)
+
+	got, err := runWithStatus(t, handoffCommand, "send", "--every-repo", topicName)
+	if err != nil {
+		t.Fatalf("Execute = %v", err)
+	}
+
+	want := []string{
+		"state=working:app=chelly:msg=chelly handoff send",
+		"state=working:app=chelly:progress=0:msg=chelly handoff send (1/2)",
+		"state=working:app=chelly:progress=50:msg=chelly handoff send (2/2)",
+		"state=done:app=chelly:msg=chelly handoff send",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("reports = %q, want %q", got, want)
+	}
+
+	// Neither clone has commits to fetch.
+	got, err = runWithStatus(t, handoffCommand, "fetch", "--every-repo", topicName)
+	if err == nil {
+		t.Fatal("fetch without commits succeeded")
+	}
+
+	if last := got[len(got)-1]; last != "state=error:app=chelly:msg=chelly handoff fetch: some handoffs failed: 2 of 2" {
+		t.Errorf("last report = %q, want the error", last)
+	}
+}

@@ -31,6 +31,7 @@ import (
 	"github.com/Warashi/chelly/internal/config"
 	"github.com/Warashi/chelly/internal/container"
 	"github.com/Warashi/chelly/internal/handoff"
+	"github.com/Warashi/chelly/internal/progstatus"
 	"github.com/spf13/cobra"
 )
 
@@ -158,6 +159,15 @@ const ghProgram = "gh"
 func runTargets(
 	cobraCmd *cobra.Command, list []target, operation func(*handoff.Handoffs, context.Context, string) error,
 ) error {
+	return withStatus(cobraCmd, func(status progstatus.Reporter) error {
+		return runTargetsWith(cobraCmd, list, operation, status)
+	})
+}
+
+func runTargetsWith(
+	cobraCmd *cobra.Command, list []target, operation func(*handoff.Handoffs, context.Context, string) error,
+	status progstatus.Reporter,
+) error {
 	// One agent serves every target, so the pre_run commands of the profile run once.
 	agent, err := newAgent(cobraCmd)
 	if err != nil {
@@ -177,8 +187,12 @@ func runTargets(
 
 	failed := 0
 
-	for _, item := range list {
+	for index, item := range list {
 		cobraCmd.Printf("== %s %s\n", item.dir, item.name)
+		status.Progress(
+			fmt.Sprintf("%s (%d/%d)", cobraCmd.CommandPath(), index+1, len(list)),
+			index*100/len(list),
+		)
 
 		handoffs, err := newHandoffs(cobraCmd, item.dir, false)
 		if err == nil {
