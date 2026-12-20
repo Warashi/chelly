@@ -1600,3 +1600,23 @@ func TestCreateThatFailsAtTheSubmodulesIsClearedByRemove(t *testing.T) {
 	testEnv.create()
 	testEnv.requireSubmodulesAt("sub")
 }
+
+func TestUpdateMovesASubmoduleTheCloneRecursesInto(t *testing.T) {
+	t.Parallel()
+
+	testEnv := newEnv(t)
+	testEnv.addSubmodules("a")
+	testEnv.create()
+	// git submodule init makes the submodule one that switch recurses into.
+	testEnv.git(testEnv.clone(), "config", "submodule.a.url", filepath.Join(t.TempDir(), "unreachable"))
+	testEnv.git(testEnv.clone(), "config", "submodule.recurse", "true")
+
+	testEnv.commit(filepath.Join(testEnv.owner, "a"), map[string]string{agentFile: "a on a newer commit\n"})
+	testEnv.commitGitlinks("move a")
+
+	if err := testEnv.handoffs().Update(context.Background(), testName); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+
+	testEnv.requireSubmodulesAt("a")
+}
