@@ -151,3 +151,50 @@ func TestHandoff_ReportsHowManyTargetsAreDone(t *testing.T) {
 		t.Errorf("last report = %q, want the error", last)
 	}
 }
+
+// The container keeps the process of run, which therefore never reports that
+// it ended: a report left on the terminal would stay for the whole session.
+//
+//nolint:paralleltest // setPodman sets the environment
+func TestRun_ClearsItsReportBeforeTheContainerTakesOver(t *testing.T) {
+	setPodman(t, "echo abc123")
+	t.Chdir(t.TempDir())
+
+	var (
+		terminal bytes.Buffer
+		atExec   []string
+	)
+
+	cmd.SetStatusOut(t, &terminal)
+	cmd.SetExecContainer(t, func(string, []string) error {
+		atExec = statusReports(t, terminal.String())
+
+		return nil
+	})
+
+	if err := runChelly(t); err != nil {
+		t.Fatalf("Execute = %v", err)
+	}
+
+	if want := []string{"state=working:app=chelly:msg=chelly run", "state=clear"}; !slices.Equal(atExec, want) {
+		t.Errorf("reports at exec = %q, want %q", atExec, want)
+	}
+
+	if got := statusReports(t, terminal.String()); !slices.Equal(got, atExec) {
+		t.Errorf("reports = %q, want none after exec", got)
+	}
+}
+
+//nolint:paralleltest // setPodman sets the environment
+func TestRun_ReportsTheErrorThatKeptTheContainerFromStarting(t *testing.T) {
+	setPodman(t, "exit 0")
+
+	got, err := runWithStatus(t, cmdRun)
+	if err == nil {
+		t.Fatal("Execute returned nil")
+	}
+
+	if len(got) != 2 || !strings.HasPrefix(got[1], "state=error:app=chelly:msg=chelly run: checking image: ") {
+		t.Errorf("reports = %q, want working and the error of the image check", got)
+	}
+}

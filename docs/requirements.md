@@ -188,6 +188,7 @@ Start the agent container that the other handoff commands would each start, prin
 - Reports go to stderr, and only when stderr is a terminal; the terminal is not asked whether it knows the protocol
 - A report names the program `chelly` and carries the command, e.g. `chelly build`, as its message
 - `build` and the `handoff` commands report `working`, then `done`, or `error` with the error
+- `run` reports `working` until the container starts and then clears every report on the terminal, because the runtime replaces `chelly` and nothing would end the report; a run that fails before that reports `error` with the error
 - With more than one target, a `handoff` command reports each target it starts as `(n/m)` in the message, with the share of the targets already finished as the progress
 
 ## Configuration

@@ -28,6 +28,7 @@ import (
 	"github.com/Warashi/chelly/internal/config"
 	"github.com/Warashi/chelly/internal/container"
 	"github.com/Warashi/chelly/internal/git"
+	"github.com/Warashi/chelly/internal/progstatus"
 	"github.com/spf13/cobra"
 )
 
@@ -96,7 +97,15 @@ The session name is passed as CHELLY_SESSION_NAME.`,
 			opts.workspaceSet = cobraCmd.Flags().Changed(flagWorkspace)
 			opts.sessionSet = cobraCmd.Flags().Changed(flagSession)
 
-			return run(cobraCmd.Context(), opts, args, cobraCmd.ErrOrStderr())
+			status := newStatus()
+			status.Working(cobraCmd.CommandPath())
+
+			err := run(cobraCmd.Context(), opts, args, cobraCmd.ErrOrStderr(), status)
+			if err != nil {
+				status.Error(cobraCmd.CommandPath() + ": " + err.Error())
+			}
+
+			return err
 		},
 	}
 
@@ -114,7 +123,7 @@ The session name is passed as CHELLY_SESSION_NAME.`,
 	return runCmd
 }
 
-func run(ctx context.Context, opts runOptions, args []string, stderr io.Writer) error {
+func run(ctx context.Context, opts runOptions, args []string, stderr io.Writer, status progstatus.Reporter) error {
 	cfg, err := loadRunConfig(opts)
 	if err != nil {
 		return err
@@ -162,6 +171,9 @@ func run(ctx context.Context, opts runOptions, args []string, stderr io.Writer) 
 		EnvFiles:         envFiles,
 		ExtraArgs:        append(extraArgs, container.ClonesLabelArgs(mounts.targets)...),
 	}, mountedDir, tty, args, autoMounts...)
+
+	// The runtime keeps this process, so nothing would end a report left here.
+	status.Clear()
 
 	return execContainer(cfg.ContainerCmd, containerArgs)
 }

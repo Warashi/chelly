@@ -88,6 +88,10 @@ Unit tests inject the command runner (`checkImageWith`) instead of invoking a ru
 
 `build` runs the container runtime as a normal child process. `run` replaces the `chelly` process with the container runtime so runtime behavior is delegated directly to the caller-facing process. `run` sets Cobra's `SilenceUsage` so pre-exec failures print only the error and never write usage text to stdout.
 
+## Program status
+
+`internal/progstatus` only encodes and writes OSC 7501 reports; `internal/cmd/status.go` decides where they go and wraps a command with `withStatus`. Each report replaces the one record of the terminal (no `id`), which is the record a terminal shows for the tab. `run` cannot use `withStatus`, since it never returns on success, and sends `clear` right before `Exec`.
+
 ## Container command detection
 
 `DetectContainerCmd()` probes `PATH` for `container`, `podman`, `docker` in that order and returns the first found. It is used as the default for `container_cmd` when not configured.
