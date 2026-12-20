@@ -19,6 +19,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"io"
 	"testing"
 	"time"
 
@@ -33,6 +34,16 @@ func SetExecContainer(t *testing.T, exec func(string, []string) error) {
 	execContainer = exec
 
 	t.Cleanup(func() { execContainer = previous })
+}
+
+// SetStatusOut sends the status reports to out for the test.
+func SetStatusOut(t *testing.T, out io.Writer) {
+	t.Helper()
+
+	previous := statusOut
+	statusOut = func() io.Writer { return out }
+
+	t.Cleanup(func() { statusOut = previous })
 }
 
 // SetBusyWait replaces how long a run waits for a busy clone for the test.

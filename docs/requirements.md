@@ -181,6 +181,14 @@ Print the NAME whose ID is ID. Fails for strings that `id` never produces (for e
 
 Start the agent container that the other handoff commands would each start, print `CHELLY_HANDOFF_AGENT_CONTAINER=<container>` on a line, and keep the container until stdin closes. Handoff commands run with that variable set run their scripts in it without the image check, the `pre_run` commands, and a container start of their own; `run` does not use it. Ignores the interrupt signal, so a Ctrl+C typed in the terminal it shares does not end it.
 
+## Program status
+
+`build`, `run`, and the `handoff` commands `create`, `fetch`, `take`, `update`, `send`, and `remove` tell the terminal what they are doing with [OSC 7501](https://superlogical.com/rex/docs/build/program-status) (revision 0.4), so that a terminal that knows it shows the state of the command, e.g. in its tab.
+
+- Reports go to stderr, and only when stderr is a terminal; the terminal is not asked whether it knows the protocol
+- A report names the program `chelly` and carries the command, e.g. `chelly build`, as its message
+- `build` reports `working`, then `done`, or `error` with the error
+
 ## Configuration
 
 Config file: `$XDG_CONFIG_HOME/chelly/config.toml` (default: `$HOME/.config/chelly/config.toml`)

@@ -1,0 +1,123 @@
+/*
+Copyright © 2026 Shinnosuke Sawada-Dazai <3600530+Warashi@users.noreply.github.com>
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package cmd_test
+
+import (
+	"bytes"
+	"encoding/base64"
+	"io"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Warashi/chelly/internal/cmd"
+)
+
+// statusReports returns the OSC 7501 reports in out, each as its pairs with
+// the msg decoded.
+func statusReports(t *testing.T, out string) []string {
+	t.Helper()
+
+	var reports []string
+
+	for report := range strings.SplitSeq(out, "\x1b\\") {
+		if report == "" {
+			continue
+		}
+
+		pairs, found := strings.CutPrefix(report, "\x1b]7501;")
+		if !found {
+			t.Fatalf("%q is not an OSC 7501 report", report)
+		}
+
+		if head, encoded, found := strings.Cut(pairs, ":msg="); found {
+			msg, err := base64.StdEncoding.DecodeString(encoded)
+			if err != nil {
+				t.Fatalf("msg of %q: %v", report, err)
+			}
+
+			pairs = head + ":msg=" + string(msg)
+		}
+
+		reports = append(reports, pairs)
+	}
+
+	return reports
+}
+
+// runWithStatus executes chelly args... and returns the reports it wrote
+// to the terminal.
+func runWithStatus(t *testing.T, args ...string) ([]string, error) {
+	t.Helper()
+
+	var terminal bytes.Buffer
+
+	cmd.SetStatusOut(t, &terminal)
+
+	rootCmd := cmd.NewRootCommand()
+	rootCmd.SetOut(io.Discard)
+	rootCmd.SetErr(io.Discard)
+	rootCmd.SetArgs(args)
+
+	err := rootCmd.Execute()
+
+	return statusReports(t, terminal.String()), err
+}
+
+func setPodman(t *testing.T, body string) {
+	t.Helper()
+
+	podman, _ := fakePodman(t, body)
+	configHome := t.TempDir()
+	writeConfigFile(t, filepath.Join(configHome, "chelly"), `container_cmd = "`+podman+`"`)
+
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+}
+
+//nolint:paralleltest // setPodman sets the environment
+func TestBuild_ReportsWorkingThenDone(t *testing.T) {
+	setPodman(t, "exit 0")
+
+	got, err := runWithStatus(t, "build")
+	if err != nil {
+		t.Fatalf("Execute = %v", err)
+	}
+
+	want := []string{"state=working:app=chelly:msg=chelly build", "state=done:app=chelly:msg=chelly build"}
+	if !slices.Equal(got, want) {
+		t.Errorf("reports = %q, want %q", got, want)
+	}
+}
+
+//nolint:paralleltest // setPodman sets the environment
+func TestBuild_ReportsTheErrorOfAFailedBuild(t *testing.T) {
+	setPodman(t, "exit 1")
+
+	got, err := runWithStatus(t, "build")
+	if err == nil {
+		t.Fatal("Execute returned nil")
+	}
+
+	want := []string{
+		"state=working:app=chelly:msg=chelly build",
+		"state=error:app=chelly:msg=chelly build: running container: exit status 1",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("reports = %q, want %q", got, want)
+	}
+}

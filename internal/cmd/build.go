@@ -21,6 +21,7 @@ import (
 
 	"github.com/Warashi/chelly/internal/config"
 	"github.com/Warashi/chelly/internal/container"
+	"github.com/Warashi/chelly/internal/progstatus"
 	"github.com/spf13/cobra"
 )
 
@@ -46,7 +47,9 @@ func newBuildCommand() *cobra.Command {
 				ExtraArgs:  config.ResolveRuntimeArgs(cfg, config.SubcommandBuild),
 			}, noCache)
 
-			return container.Run(cobraCmd.Context(), cfg.ContainerCmd, args)
+			return withStatus(cobraCmd, func(progstatus.Reporter) error {
+				return container.Run(cobraCmd.Context(), cfg.ContainerCmd, args)
+			})
 		},
 	}
 
