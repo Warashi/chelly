@@ -1270,3 +1270,40 @@ func TestARemoteNotMadeByCreateIsRefusedByFetchAndClearedByRemove(t *testing.T) 
 		t.Errorf("remotes = %q, want none", got)
 	}
 }
+
+func TestAgentScriptsRefuseAClonePathOutsideTheHandoffRoot(t *testing.T) {
+	t.Parallel()
+
+	outside := filepath.Join(t.TempDir(), "o", "repo", testName)
+
+	for _, pathBelow := range []func(root string) string{
+		func(string) string { return outside },
+		// Below the root by its prefix only.
+		func(root string) string { return root + "/example.com/../../o/repo/" + testName },
+		// Not deep enough to be the clone of a repository.
+		func(root string) string { return filepath.Join(root, "example.com") },
+	} {
+		testEnv := newEnv(t)
+		testEnv.createOnBranch()
+
+		path := pathBelow(testEnv.root)
+		kept := filepath.Join(path, "kept")
+
+		if err := os.MkdirAll(kept, 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		testEnv.git(testEnv.owner, "config", "remote."+remote+".chelly-workspace", path)
+
+		err := testEnv.handoffs().Remove(context.Background(), testName, true)
+		if err == nil || !strings.Contains(err.Error(), "exit status 90") {
+			t.Errorf("Remove of %s error = %v, want the guard's exit status 90", path, err)
+		}
+
+		for _, dir := range []string{kept, testEnv.clone()} {
+			if _, err := os.Stat(dir); err != nil {
+				t.Errorf("Remove of %s deleted %s: %v", path, dir, err)
+			}
+		}
+	}
+}
